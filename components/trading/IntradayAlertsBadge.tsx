@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Bell } from 'lucide-react';
-import type { IntradayAlertSnapshot } from '@/types/intraday-alerts';
+import type { IntradayAlertsPayload } from '@/types/intraday-alerts';
 import { useAlertChime } from './useAlertChime';
 import IntradayAlertsModal from './IntradayAlertsModal';
 
@@ -35,13 +35,16 @@ function persistSeenSymbols(tradingDate: string, symbols: string[]) {
 }
 
 /**
- * Alert bell for the Daily Favorites card header. Polls the latest intraday
- * alert snapshot; glows + chimes when it contains tickers the user hasn't
- * viewed yet. Opening the modal marks the shown tickers as viewed for the rest
- * of the trading day — later scans won't re-surface them, only new symbols.
+ * Alert bell for the Daily Favorites card header. Polls the intraday alert
+ * feed; glows + chimes when the latest scan contains tickers the user hasn't
+ * viewed yet. Opening the modal marks everything shown as viewed for the rest
+ * of the trading day — later scans only re-alert on genuinely new symbols.
+ *
+ * Viewing never hides a row: the modal keeps the latest scan in a "new" section
+ * and everything alerted earlier in the day below it.
  */
 export default function IntradayAlertsBadge() {
-  const [snapshot, setSnapshot] = useState<IntradayAlertSnapshot | null>(null);
+  const [payload, setPayload] = useState<IntradayAlertsPayload | null>(null);
   const [seenSymbols, setSeenSymbols] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -58,13 +61,13 @@ export default function IntradayAlertsBadge() {
       const res = await fetch('/api/intraday-alerts');
       if (!res.ok) return;
       const json = await res.json();
-      const snap: IntradayAlertSnapshot | null = json?.data ?? null;
-      setSnapshot(snap);
-      // Sync the seen-set to the snapshot's trading date (auto-resets on a new
-      // day) — but never mid-view, so open-modal rows don't vanish under the user.
-      if (snap && !openRef.current) setSeenSymbols(loadSeenSymbols(snap.tradingDate));
+      const data: IntradayAlertsPayload | null = json?.data ?? null;
+      setPayload(data);
+      // Sync the seen-set to the feed's trading date (auto-resets on a new day)
+      // — but never mid-view, so "new" pills don't flip under the user.
+      if (data && !openRef.current) setSeenSymbols(loadSeenSymbols(data.tradingDate));
     } catch {
-      /* ignore — keep last snapshot */
+      /* ignore — keep last payload */
     }
   }, []);
 
@@ -74,44 +77,43 @@ export default function IntradayAlertsBadge() {
     return () => clearInterval(id);
   }, [fetchAlerts]);
 
-  // Tickers already viewed in the modal are dropped everywhere: badge count,
-  // glow, chime, and the modal list itself.
-  const visibleAlerts = useMemo(
-    () => (snapshot?.alerts ?? []).filter((a) => !seenSymbols.has(a.symbol)),
-    [snapshot, seenSymbols],
+  const latest = useMemo(() => payload?.latest ?? [], [payload]);
+  const earlier = useMemo(() => payload?.earlier ?? [], [payload]);
+
+  // Only tickers in the latest scan that haven't been viewed yet drive the
+  // badge count, glow, and chime. Earlier-today rows never re-alert.
+  const unviewedSymbols = useMemo(
+    () => new Set(latest.filter((a) => !seenSymbols.has(a.symbol)).map((a) => a.symbol)),
+    [latest, seenSymbols],
   );
 
-  // Chime once per fresh snapshot that still contains unviewed tickers.
+  // Chime once per fresh scan that still contains unviewed tickers.
   useEffect(() => {
-    if (!snapshot || visibleAlerts.length === 0) return;
-    if (lastChimedRef.current === snapshot.generatedAt) return;
-    lastChimedRef.current = snapshot.generatedAt;
+    const scanId = payload?.scan?.generatedAt;
+    if (!scanId || unviewedSymbols.size === 0) return;
+    if (lastChimedRef.current === scanId) return;
+    lastChimedRef.current = scanId;
     if (localStorage.getItem(MUTED_KEY) !== '1') playChime();
-  }, [snapshot, visibleAlerts, playChime]);
+  }, [payload, unviewedSymbols, playChime]);
 
-  const alertCount = visibleAlerts.length;
+  const alertCount = unviewedSymbols.size;
   const glow = alertCount > 0 && !open;
+
+  const markAllShownViewed = () => {
+    if (!payload) return;
+    persistSeenSymbols(payload.tradingDate, [...latest, ...earlier].map((a) => a.symbol));
+  };
 
   const handleOpen = () => {
     openRef.current = true;
     setOpen(true);
-    if (snapshot) {
-      persistSeenSymbols(
-        snapshot.tradingDate,
-        visibleAlerts.map((a) => a.symbol),
-      );
-    }
+    markAllShownViewed();
   };
 
   const handleClose = () => {
-    // Also mark tickers that arrived while the modal was open, then re-filter.
-    if (snapshot) {
-      persistSeenSymbols(
-        snapshot.tradingDate,
-        visibleAlerts.map((a) => a.symbol),
-      );
-      setSeenSymbols(loadSeenSymbols(snapshot.tradingDate));
-    }
+    // Also mark tickers that arrived while the modal was open, then re-sync.
+    markAllShownViewed();
+    if (payload) setSeenSymbols(loadSeenSymbols(payload.tradingDate));
     openRef.current = false;
     setOpen(false);
   };
@@ -153,8 +155,8 @@ export default function IntradayAlertsBadge() {
       <IntradayAlertsModal
         open={open}
         onClose={handleClose}
-        snapshot={snapshot}
-        alerts={visibleAlerts}
+        payload={payload}
+        unviewedSymbols={unviewedSymbols}
         muted={muted}
         onToggleMute={toggleMute}
         onAdded={() => {

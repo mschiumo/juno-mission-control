@@ -746,7 +746,7 @@ export function IntradayAlertsFigure() {
           Intraday Alerts
         </span>
         <span className="text-[10px]" style={{ color: 'var(--text-tertiary)' }}>
-          3 new · 11:30 AM ET
+          3 new · 11 today · last scan 11:30 AM ET
         </span>
       </div>
       <div className="rounded-lg overflow-hidden" style={{ border: '1px solid var(--border-default)' }}>

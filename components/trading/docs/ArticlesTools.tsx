@@ -100,7 +100,7 @@ export function TradeManagementArticle() {
       </DocSection>
 
       <DocSection title="Intraday Alerts">
-        <Figure caption="The Intraday Alerts modal: the strongest movers of the last scan, ranked, each one addable to Daily Favorites.">
+        <Figure caption="The Intraday Alerts modal: the strongest movers of the latest scan, ranked, with everything alerted earlier in the day kept below — each one addable to Daily Favorites.">
           <IntradayAlertsFigure />
         </Figure>
         <P>
@@ -135,9 +135,11 @@ export function TradeManagementArticle() {
           ]}
         />
         <Note>
-          A ticker you&apos;ve already looked at won&apos;t alert you again for the rest of that trading day — opening
-          the modal marks everything in it as viewed, so later scans only surface genuinely new names. That&apos;s why
-          the modal can read &ldquo;all caught up&rdquo; while the scan itself found plenty.
+          Alerts don&apos;t disappear when you close the window. The modal has two sections: <Em>Latest scan</Em>{' '}
+          holds the current 30-minute scan&apos;s tickers, and <Em>Earlier today</Em> keeps every other name that
+          alerted since the open, with the time it first surfaced and how many scans it has appeared in. A ticker
+          you&apos;ve already looked at won&apos;t make the bell glow or chime again that day — only genuinely new names
+          do — but it stays listed until the next trading day.
         </Note>
       </DocSection>
 
