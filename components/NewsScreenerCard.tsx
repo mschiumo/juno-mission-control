@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { Newspaper, ExternalLink, RefreshCw, Bell, TrendingUp, TrendingDown, Minus, Radio, ChevronDown } from 'lucide-react';
+import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
+import { Newspaper, ExternalLink, RefreshCw, Bell, TrendingUp, TrendingDown, Minus, Radio, ChevronDown, Search, X } from 'lucide-react';
 import {
   NEWS_CATEGORY_META,
   NEWS_CATEGORY_ORDER,
@@ -66,11 +66,46 @@ const STALE_ON_FOCUS_MS = 2 * 60 * 1000;
 /** Stories shown per tab before "Show more" — keeps the grid from feeling crowded. */
 const PAGE_SIZE = 15;
 
+/** Split a search box value into lowercase terms; every term must match a story. */
+function parseSearchTerms(query: string): string[] {
+  return query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+/** Case-insensitive substring match on headline + summary, so "fed" also hits "Federal Reserve". */
+function matchesSearch(item: NewsItem, terms: string[]): boolean {
+  const text = `${item.headline} ${item.summary}`.toLowerCase();
+  return terms.every((term) => text.includes(term));
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Wrap each search-term hit in <mark> so a result shows why it matched. */
+function highlightTerms(text: string, terms: string[]): ReactNode {
+  if (terms.length === 0) return text;
+  const pattern = new RegExp(`(${terms.map(escapeRegExp).join('|')})`, 'ig');
+  const parts = text.split(pattern);
+  if (parts.length === 1) return text;
+  return parts.map((part, i) =>
+    i % 2 === 1 ? (
+      <mark key={i} className="bg-[#F97316]/30 text-white rounded-sm px-0.5">
+        {part}
+      </mark>
+    ) : (
+      part
+    ),
+  );
+}
+
 export default function NewsScreenerCard() {
   const [data, setData] = useState<NewsData | null>(null);
   const [response, setResponse] = useState<NewsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<NewsTab>('high');
+  // Free-text keyword search. While set it searches every story in the feed,
+  // regardless of the selected category pill; clearing it restores the tab view.
+  const [query, setQuery] = useState('');
   // Wall clock for the "Xm ago" labels, ticked once a minute so they stay
   // honest between polls without re-fetching.
   const [now, setNow] = useState(() => Date.now());
@@ -113,14 +148,31 @@ export default function NewsScreenerCard() {
     };
   }, [fetchNews]);
 
-  const filteredNews = useCallback(() => {
+  const searchTerms = useMemo(() => parseSearchTerms(query), [query]);
+  const isSearching = searchTerms.length > 0;
+
+  const newsItems = useMemo<NewsItem[]>(() => {
     if (!data?.items) return [];
+    if (isSearching) {
+      // Search the whole feed. The breaking digest is normally a subset of
+      // items, but union by id in case a cached response disagrees.
+      const seen = new Set<string>();
+      const pool: NewsItem[] = [];
+      for (const item of [...data.items, ...(data.highPriority ?? [])]) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        pool.push(item);
+      }
+      return pool
+        .filter((item) => matchesSearch(item, searchTerms))
+        .sort((a, b) => b.timestamp - a.timestamp);
+    }
     if (activeTab === 'high') {
       // Fall back to items (the old top-15 digest) for cached pre-redesign responses
       return data.highPriority ?? data.items;
     }
     return data.items.filter((item) => item.category === activeTab);
-  }, [data, activeTab]);
+  }, [data, activeTab, isSearching, searchTerms]);
 
   const getTabCount = (tab: NewsTab) => {
     if (!data?.counts) return 0;
@@ -128,14 +180,19 @@ export default function NewsScreenerCard() {
     return data.counts[tab] || 0;
   };
 
-  const newsItems = filteredNews();
   const visibleItems = newsItems.slice(0, visibleCount);
   const hiddenCount = Math.max(0, newsItems.length - visibleCount);
 
   const selectTab = (tab: NewsTab) => {
     setActiveTab(tab);
+    setQuery('');
     setVisibleCount(PAGE_SIZE);
   };
+  const updateQuery = (value: string) => {
+    setQuery(value);
+    setVisibleCount(PAGE_SIZE);
+  };
+  const clearSearch = () => updateQuery('');
   const showMore = () => setVisibleCount((n) => n + PAGE_SIZE);
 
   const dataSource = response?.source || 'mock';
@@ -202,7 +259,7 @@ export default function NewsScreenerCard() {
               key={tab}
               onClick={() => selectTab(tab)}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-all ${
-                activeTab === tab
+                activeTab === tab && !isSearching
                   ? 'bg-[#F97316] text-white'
                   : 'bg-[#161b22] text-[#8b949e] hover:text-white hover:bg-[#21262d] border border-[#30363d]'
               }`}
@@ -217,7 +274,7 @@ export default function NewsScreenerCard() {
               )}
               {tab === 'high' ? 'Breaking' : NEWS_CATEGORY_META[tab].label}
               <span className={`ml-0.5 px-1.5 rounded-full text-[10px] ${
-                activeTab === tab ? 'bg-white/20' : 'bg-[#30363d]'
+                activeTab === tab && !isSearching ? 'bg-white/20' : 'bg-[#30363d]'
               }`}>
                 {getTabCount(tab)}
               </span>
@@ -225,9 +282,45 @@ export default function NewsScreenerCard() {
           ))}
         </div>
 
+        <div className="flex items-center gap-3 flex-shrink-0">
+          <div className="relative w-full lg:w-64">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#8b949e] pointer-events-none" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => updateQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && query) {
+                  e.preventDefault();
+                  clearSearch();
+                }
+              }}
+              placeholder="Search headlines… gold, Trump, Fed"
+              aria-label="Search market news"
+              className="w-full pl-9 pr-8 py-1.5 bg-[#0d1117] border border-[#30363d] rounded-lg text-xs text-white placeholder-[#6e7681] focus:outline-none focus:border-[#F97316] focus:ring-1 focus:ring-[#F97316]/30 transition-colors"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={clearSearch}
+                aria-label="Clear search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-[#8b949e] hover:text-white hover:bg-[#21262d] transition-colors"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
         {data && (
-          <span className="text-xs text-[#8b949e] flex-shrink-0">
-            {hiddenCount > 0 ? (
+          <span className="text-xs text-[#8b949e] flex-shrink-0 whitespace-nowrap">
+            {isSearching ? (
+              <>
+                <span className="text-white font-medium">{newsItems.length}</span>{' '}
+                {newsItems.length === 1 ? 'result' : 'results'} for{' '}
+                <span className="text-white font-medium">&ldquo;{query.trim()}&rdquo;</span>
+                {hiddenCount > 0 && <span className="text-[#484f58]"> · showing {visibleItems.length}</span>}
+              </>
+            ) : hiddenCount > 0 ? (
               <>
                 Showing <span className="text-white font-medium">{visibleItems.length}</span> of{' '}
                 <span className="text-white font-medium">{newsItems.length}</span>
@@ -237,11 +330,12 @@ export default function NewsScreenerCard() {
                 <span className="text-white font-medium">{newsItems.length}</span> {newsItems.length === 1 ? 'item' : 'items'}
               </>
             )}
-            {typeof data.sourcesOk === 'number' && data.sourcesOk > 0 && (
+            {!isSearching && typeof data.sourcesOk === 'number' && data.sourcesOk > 0 && (
               <span className="text-[#484f58]"> · {data.sourcesOk} sources</span>
             )}
           </span>
         )}
+        </div>
       </div>
 
       {/* News grid — 5 across at xl */}
@@ -251,11 +345,31 @@ export default function NewsScreenerCard() {
           <p className="text-sm">Scanning for market-moving news...</p>
         </div>
       ) : newsItems.length === 0 ? (
-        <div className="text-center py-24 text-[#8b949e]">
-          <Newspaper className="w-10 h-10 mx-auto mb-3 opacity-40" />
-          <p className="text-sm">No stories in this category right now</p>
-          <p className="text-xs text-[#484f58] mt-1">Try another tab — the feed refreshes every 15 minutes.</p>
-        </div>
+        isSearching ? (
+          <div className="text-center py-24 text-[#8b949e]">
+            <Search className="w-10 h-10 mx-auto mb-3 opacity-40" />
+            <p className="text-sm">
+              No stories match <span className="text-white font-medium">&ldquo;{query.trim()}&rdquo;</span>
+            </p>
+            <p className="text-xs text-[#484f58] mt-1">
+              Searches headlines and summaries of the stories currently in the feed. Try a shorter or different keyword.
+            </p>
+            <button
+              type="button"
+              onClick={clearSearch}
+              className="mt-4 inline-flex items-center gap-2 px-3 py-1.5 bg-[#161b22] hover:bg-[#21262d] border border-[#30363d] hover:border-[#8b949e] text-[#c9d1d9] text-xs font-medium rounded-lg transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+              Clear search
+            </button>
+          </div>
+        ) : (
+          <div className="text-center py-24 text-[#8b949e]">
+            <Newspaper className="w-10 h-10 mx-auto mb-3 opacity-40" />
+            <p className="text-sm">No stories in this category right now</p>
+            <p className="text-xs text-[#484f58] mt-1">Try another tab — the feed refreshes every 15 minutes.</p>
+          </div>
+        )
       ) : (
         <>
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
@@ -293,7 +407,7 @@ export default function NewsScreenerCard() {
 
               {/* Headline */}
               <h3 className="text-[13px] font-medium text-white group-hover:text-[#F97316] transition-colors leading-snug line-clamp-3">
-                {item.headline}
+                {highlightTerms(item.headline, searchTerms)}
                 <ExternalLink className="w-3 h-3 inline ml-1 opacity-0 group-hover:opacity-50 transition-opacity" />
               </h3>
 
