@@ -4,8 +4,9 @@
  * Runs every 30 minutes during market hours. Scans the rolling 1h window (once
  * a full hour has elapsed since the open), scores the movers, diffs against the
  * prior run to flag new tickers, and stores the top 10 in Redis for the Trade
- * Management screen to read. The 2h/4h windows are intentionally excluded —
- * alerts surface only 1h-scan results.
+ * Management screen to read. Each run is also folded into a per-trading-day
+ * history key so alerts from earlier scans stay visible all day. The 2h/4h
+ * windows are intentionally excluded — alerts surface only 1h-scan results.
  *
  * Auth: middleware.ts gates /api/cron-jobs/* with CRON_SECRET (Vercel sends it
  * as a Bearer token), so no in-route auth is needed.
@@ -19,7 +20,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { isMarketOpenToday } from '@/lib/cron-helpers';
 import { getMarketSession } from '@/lib/gap-scanner-polygon';
 import { scanIntradayWindows } from '@/lib/intraday-movers';
-import { scoreMovers, markNewAlerts, getLatestAlerts, storeAlerts } from '@/lib/intraday-alerts';
+import { scoreMovers, markNewAlerts, getLatestAlerts, storeAlerts, recordScan } from '@/lib/intraday-alerts';
 import type { IntradayAlertSnapshot } from '@/types/intraday-alerts';
 
 export const dynamic = 'force-dynamic';
@@ -103,7 +104,7 @@ export async function POST(request: NextRequest) {
       scanned: scan.scanned,
       message: alerts.length === 0 ? (scan.message ?? 'No qualifying setups in this scan.') : undefined,
     };
-    await storeAlerts(snapshot);
+    const history = await recordScan(snapshot);
 
     return NextResponse.json({
       success: true,
@@ -111,6 +112,7 @@ export async function POST(request: NextRequest) {
       eligibleWindows: windows,
       alertCount: alerts.length,
       newCount: alerts.filter((a) => a.isNew).length,
+      dayTotal: history?.entries.length ?? null,
       scanned: scan.scanned,
       durationMs: Date.now() - startTime,
     });
