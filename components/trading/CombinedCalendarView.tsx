@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   ChevronLeft, 
   ChevronRight, 
@@ -222,16 +223,46 @@ export default function CombinedCalendarView({ onImportSuccess }: { onImportSucc
     return () => window.removeEventListener(NO_TRADE_DAY_EVENT, onNoTradeDay);
   }, []);
   // Which pending-sync day's tooltip is open. Driven by hover on desktop and
-  // tap on touch devices (native title tooltips never show on touch).
-  const [syncTooltipDate, setSyncTooltipDate] = useState<string | null>(null);
+  // tap on touch devices (native title tooltips never show on touch). The
+  // bubble is rendered through a portal to <body> with position:fixed, so it
+  // floats above the calendar grid (overflow-hidden) and the sticky page
+  // header instead of being clipped by them — hence the anchor rect.
+  const [syncTooltip, setSyncTooltip] = useState<{
+    date: string;
+    isSessionOpen: boolean;
+    hasTrades: boolean;
+    anchor: { top: number; bottom: number; centerX: number };
+  } | null>(null);
+  const syncTooltipDate = syncTooltip?.date ?? null;
+  const openSyncTooltip = (
+    el: HTMLElement,
+    date: string,
+    isSessionOpen: boolean,
+    hasTrades: boolean,
+  ) => {
+    const r = el.getBoundingClientRect();
+    setSyncTooltip({
+      date,
+      isSessionOpen,
+      hasTrades,
+      anchor: { top: r.top, bottom: r.bottom, centerX: r.left + r.width / 2 },
+    });
+  };
 
-  // Close the tap-opened tooltip when tapping anywhere else.
+  // Close the tooltip when tapping anywhere else, and on scroll/resize since a
+  // fixed-position bubble would otherwise drift away from its icon.
   useEffect(() => {
-    if (!syncTooltipDate) return;
-    const close = () => setSyncTooltipDate(null);
+    if (!syncTooltip) return;
+    const close = () => setSyncTooltip(null);
     document.addEventListener('click', close);
-    return () => document.removeEventListener('click', close);
-  }, [syncTooltipDate]);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      document.removeEventListener('click', close);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [syncTooltip]);
 
   // Fetch data on mount
   useEffect(() => {
@@ -772,10 +803,11 @@ export default function CombinedCalendarView({ onImportSuccess }: { onImportSucc
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setSyncTooltipDate(d => (d === dayData.date ? null : dayData.date));
+                        if (syncTooltipDate === dayData.date) setSyncTooltip(null);
+                        else openSyncTooltip(e.currentTarget, dayData.date, isSessionOpen, !!hasTrades);
                       }}
-                      onMouseEnter={() => setSyncTooltipDate(dayData.date)}
-                      onMouseLeave={() => setSyncTooltipDate(d => (d === dayData.date ? null : d))}
+                      onMouseEnter={(e) => openSyncTooltip(e.currentTarget, dayData.date, isSessionOpen, !!hasTrades)}
+                      onMouseLeave={() => setSyncTooltip(t => (t?.date === dayData.date ? null : t))}
                       aria-label={isSessionOpen
                         ? "Today's market session is still open; trades sync after the close"
                         : 'Trades for this day are still syncing from your brokerage'}
@@ -798,54 +830,6 @@ export default function CombinedCalendarView({ onImportSuccess }: { onImportSucc
                           ${isSessionOpen ? 'bg-[#a371f7]' : 'bg-[#F97316]'} text-[#0d1117]
                         `}>
                           {dayData.trades.trades}
-                        </span>
-                      )}
-                      {syncTooltipDate === dayData.date && (
-                        <span
-                          role="tooltip"
-                          className={`
-                            absolute bottom-full mb-2 z-50 w-52 sm:w-56
-                            rounded-lg border ${isSessionOpen ? 'border-[#a371f7]/40' : 'border-[#F97316]/40'} bg-[#1c2128]
-                            p-2.5 text-left shadow-xl shadow-black/40
-                            pointer-events-none normal-case
-                            ${index % 7 <= 1
-                              ? 'left-0'
-                              : index % 7 >= 5
-                                ? 'right-0'
-                                : 'left-1/2 -translate-x-1/2'}
-                          `}
-                        >
-                          {isSessionOpen ? (
-                            <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[#a371f7]">
-                              <Clock className="w-3 h-3" strokeWidth={2.5} />
-                              Session in progress
-                            </span>
-                          ) : (
-                            <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[#F97316]">
-                              <RefreshCw className="w-3 h-3" strokeWidth={2.5} />
-                              Trades still syncing
-                            </span>
-                          )}
-                          <span className="mt-1 block text-[11px] font-normal leading-relaxed text-[#8b949e]">
-                            {isSessionOpen
-                              ? (hasTrades
-                                  ? "Today's session hasn't closed yet, so these fills are a partial picture. Totals unlock once the full day syncs from your brokerage."
-                                  : "Today's session hasn't closed yet. Any trades you make will sync from your brokerage after the close.")
-                              : (hasTrades
-                                  ? "This day's trades haven't fully synced from your brokerage yet, so totals may be incomplete. It unlocks once the full day is in."
-                                  : "Your brokerage hasn't delivered this day's activity yet. Any trades you made will appear once the full day is in.")}
-                          </span>
-                          <span
-                            className={`
-                              absolute top-full h-2 w-2 -translate-y-1 rotate-45
-                              border-b border-r ${isSessionOpen ? 'border-[#a371f7]/40' : 'border-[#F97316]/40'} bg-[#1c2128]
-                              ${index % 7 <= 1
-                                ? 'left-3 sm:left-4'
-                                : index % 7 >= 5
-                                  ? 'right-3 sm:right-4'
-                                  : 'left-1/2 -translate-x-1/2'}
-                            `}
-                          />
                         </span>
                       )}
                     </button>
@@ -1178,6 +1162,61 @@ export default function CombinedCalendarView({ onImportSuccess }: { onImportSucc
       </div>
 
       </div>{/* end outer flex container */}
+
+      {/* Pending-sync tooltip. Portaled to <body> and fixed-positioned so it
+          floats above the calendar grid's overflow-hidden box and the sticky
+          page header (z-40) rather than being clipped by them. Opens above the
+          icon, flipping below when there isn't room; clamped to the viewport. */}
+      {syncTooltip && typeof document !== 'undefined' && (() => {
+        const { isSessionOpen, hasTrades, anchor } = syncTooltip;
+        const vw = window.innerWidth;
+        const width = Math.min(vw >= 640 ? 224 : 208, vw - 16);
+        const left = Math.min(Math.max(anchor.centerX - width / 2, 8), vw - width - 8);
+        const arrowLeft = Math.min(Math.max(anchor.centerX - left, 12), width - 12);
+        const flipBelow = anchor.top < 120;
+        const accent = isSessionOpen ? 'border-[#a371f7]/40' : 'border-[#F97316]/40';
+        return createPortal(
+          <span
+            role="tooltip"
+            className={`fixed z-[70] rounded-lg border ${accent} bg-[#1c2128] p-2.5 text-left shadow-xl shadow-black/40 pointer-events-none normal-case`}
+            style={{
+              left,
+              width,
+              ...(flipBelow
+                ? { top: anchor.bottom + 8 }
+                : { top: anchor.top - 8, transform: 'translateY(-100%)' }),
+            }}
+          >
+            {isSessionOpen ? (
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[#a371f7]">
+                <Clock className="w-3 h-3" strokeWidth={2.5} />
+                Session in progress
+              </span>
+            ) : (
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[#F97316]">
+                <RefreshCw className="w-3 h-3" strokeWidth={2.5} />
+                Trades still syncing
+              </span>
+            )}
+            <span className="mt-1 block text-[11px] font-normal leading-relaxed text-[#8b949e]">
+              {isSessionOpen
+                ? (hasTrades
+                    ? "Today's session hasn't closed yet, so these fills are a partial picture. Totals unlock once the full day syncs from your brokerage."
+                    : "Today's session hasn't closed yet. Any trades you make will sync from your brokerage after the close.")
+                : (hasTrades
+                    ? "This day's trades haven't fully synced from your brokerage yet, so totals may be incomplete. It unlocks once the full day is in."
+                    : "Your brokerage hasn't delivered this day's activity yet. Any trades you made will appear once the full day is in.")}
+            </span>
+            <span
+              className={`absolute h-2 w-2 rotate-45 bg-[#1c2128] ${accent} ${
+                flipBelow ? 'bottom-full translate-y-1 border-t border-l' : 'top-full -translate-y-1 border-b border-r'
+              }`}
+              style={{ left: arrowLeft, marginLeft: -4 }}
+            />
+          </span>,
+          document.body,
+        );
+      })()}
 
       {/* Trade Modal */}
       {showTradeModal && selectedDate && (
