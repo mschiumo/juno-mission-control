@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeWeeklyPnl } from '../lib/trading/weekly-pnl';
+import { computeWeeklyPnl, computeWinStreak } from '../lib/trading/weekly-pnl';
 import type { Trade } from '../types/trading';
 import { TradeSide, TradeStatus, Strategy } from '../types/trading';
 import type { DailyFee } from '../lib/parsers/tos-parser';
@@ -101,5 +101,79 @@ describe('computeWeeklyPnl', () => {
       WEEK_START,
       TODAY,
     )).toEqual({ pnl: -250, gross: -200, fees: 50, trades: 1 });
+  });
+});
+
+describe('computeWinStreak', () => {
+  it('counts consecutive green trading days back from the latest one', () => {
+    expect(computeWinStreak(
+      [
+        closed('2026-07-27T10:00:00-04:00', -50),
+        closed('2026-07-28T10:00:00-04:00', 120),
+        closed('2026-07-29T10:00:00-04:00', 80),
+        closed('2026-07-30T10:00:00-04:00', 15.5),
+      ],
+      TODAY,
+    )).toBe(3);
+  });
+
+  it('is 0 when the most recent trading day was red', () => {
+    expect(computeWinStreak(
+      [closed('2026-07-28T10:00:00-04:00', 300), closed('2026-07-29T10:00:00-04:00', -1)],
+      TODAY,
+    )).toBe(0);
+  });
+
+  it('judges a day by its total, not by each trade', () => {
+    // Two losers and one bigger winner still make a green day.
+    expect(computeWinStreak(
+      [
+        closed('2026-07-29T10:00:00-04:00', -40),
+        closed('2026-07-29T11:00:00-04:00', -40),
+        closed('2026-07-29T12:00:00-04:00', 100),
+      ],
+      TODAY,
+    )).toBe(1);
+  });
+
+  it('skips days with no closed trades instead of breaking the run', () => {
+    // Friday → (weekend, no trades) → Monday is still one unbroken streak.
+    expect(computeWinStreak(
+      [closed('2026-07-24T10:00:00-04:00', 10), closed('2026-07-27T10:00:00-04:00', 10)],
+      TODAY,
+    )).toBe(2);
+  });
+
+  it('treats a flat day as not green', () => {
+    expect(computeWinStreak(
+      [closed('2026-07-28T10:00:00-04:00', 10), closed('2026-07-29T10:00:00-04:00', 0)],
+      TODAY,
+    )).toBe(0);
+  });
+
+  it('ignores open positions and trades after today', () => {
+    expect(computeWinStreak(
+      [
+        closed('2026-07-30T10:00:00-04:00', 10),
+        { ...closed('2026-07-31T10:00:00-04:00', -9999), status: TradeStatus.OPEN, exitDate: undefined },
+        closed('2026-08-03T10:00:00-04:00', -9999), // next Monday — not yet
+      ],
+      TODAY,
+    )).toBe(1);
+  });
+
+  it('runs across week boundaries', () => {
+    expect(computeWinStreak(
+      [
+        closed('2026-07-15T10:00:00-04:00', 1),
+        closed('2026-07-22T10:00:00-04:00', 1),
+        closed('2026-07-29T10:00:00-04:00', 1),
+      ],
+      TODAY,
+    )).toBe(3);
+  });
+
+  it('is 0 with no trades at all', () => {
+    expect(computeWinStreak([], TODAY)).toBe(0);
   });
 });

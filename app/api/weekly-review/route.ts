@@ -6,7 +6,7 @@ import { getAllTrades } from '@/lib/db/trades-v2';
 import { getDailyFees } from '@/lib/db/fees';
 import { getAccountSettings } from '@/lib/db/account-settings';
 import { tradingJournalTrades } from '@/lib/account-classification';
-import { computeWeeklyPnl, type WeeklyPnl } from '@/lib/trading/weekly-pnl';
+import { computeWeeklyPnl, computeWinStreak, type WeeklyPnl } from '@/lib/trading/weekly-pnl';
 import { pctPaid, projectDebtFreeDate, paceStatus, DEBT_TARGET, type BalanceEntry } from '@/lib/debt-math';
 import { isTrainingHabit, isWriteHabit } from '@/lib/habit-sync';
 import { frequencyGoal } from '@/lib/habit-frequency';
@@ -152,17 +152,26 @@ async function trainingDays(userId: string, weekStart: string, today: string): P
  * switched on count, the same set the Journal and the P&L calendar use. The
  * netting itself lives in computeWeeklyPnl().
  */
-async function weeklyPnl(userId: string, weekStart: string, today: string): Promise<WeeklyPnl> {
+async function weeklyPnl(
+  userId: string,
+  weekStart: string,
+  today: string
+): Promise<WeeklyPnl & { winStreak: number }> {
   try {
     const [allTrades, settings, dailyFees] = await Promise.all([
       getAllTrades(userId),
       getAccountSettings(userId),
       getDailyFees(userId),
     ]);
-    return computeWeeklyPnl(tradingJournalTrades(allTrades, settings), dailyFees, weekStart, today);
+    const trades = tradingJournalTrades(allTrades, settings);
+    return {
+      ...computeWeeklyPnl(trades, dailyFees, weekStart, today),
+      // Consecutive green days on the Journal calendar, not limited to this week.
+      winStreak: computeWinStreak(trades, today),
+    };
   } catch (err) {
     console.error('weeklyPnl error:', err);
-    return { pnl: 0, gross: 0, fees: 0, trades: 0 };
+    return { pnl: 0, gross: 0, fees: 0, trades: 0, winStreak: 0 };
   }
 }
 
@@ -259,6 +268,7 @@ async function buildResponse(userId: string) {
       pnlGross: pnl.gross,
       pnlFees: pnl.fees,
       pnlTrades: pnl.trades,
+      pnlWinStreak: pnl.winStreak,
       journal,
       training,
       writing,
