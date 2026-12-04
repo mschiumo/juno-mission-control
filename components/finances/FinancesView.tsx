@@ -12,6 +12,7 @@ import {
   Check,
   TrendingDown,
   AlertTriangle,
+  Wallet,
   ArrowUp,
   ArrowDown,
   ChevronsUpDown,
@@ -36,6 +37,9 @@ import {
   withLiveEdit,
   weightedAvgApr,
   aprNote,
+  creditSummary,
+  creditUtilization,
+  hasCreditLimit,
   nextPaymentDue,
   nextPaymentSummary,
   daysUntil,
@@ -164,12 +168,39 @@ function dueInLabel(date: string, today: string): string {
 /** Due within 3 days — about to leave the bank account. */
 const DUE_SOON_DAYS = 3;
 
+/** "42%" for a utilization fraction; rounds to a whole percent. */
+const pct = (fraction: number) => `${Math.round(fraction * 100)}%`;
+
+/** Utilization bands: lenders start caring past 30%, and 90%+ is maxed out. */
+const UTIL_WARN = 0.3;
+const UTIL_HIGH = 0.9;
+
+function utilizationColor(fraction: number): string {
+  if (fraction >= UTIL_HIGH) return 'text-[#f85149]';
+  if (fraction >= UTIL_WARN) return 'text-[#d29922]';
+  return 'text-[#3fb950]';
+}
+
+function utilizationBarColor(fraction: number): string {
+  if (fraction >= UTIL_HIGH) return 'bg-[#f85149]';
+  if (fraction >= UTIL_WARN) return 'bg-[#d29922]';
+  return 'bg-[#3fb950]';
+}
+
 /* --------------------------------- helpers -------------------------------- */
 
 /** Raw form strings; parsed by `parseDraft` on save and for the live preview. */
 type Draft = AccountDraft;
 
-const EMPTY_DRAFT: Draft = { name: '', balance: '', apr: '', monthlyPayment: '', dueDay: '', paymentMethod: '' };
+const EMPTY_DRAFT: Draft = {
+  name: '',
+  balance: '',
+  apr: '',
+  monthlyPayment: '',
+  dueDay: '',
+  paymentMethod: '',
+  creditLimit: '',
+};
 
 function draftFrom(a: CreditAccount): Draft {
   return {
@@ -179,12 +210,13 @@ function draftFrom(a: CreditAccount): Draft {
     monthlyPayment: a.monthlyPayment ? String(a.monthlyPayment) : '',
     dueDay: a.dueDay ? String(a.dueDay) : '',
     paymentMethod: a.paymentMethod ?? '',
+    creditLimit: hasCreditLimit(a) ? String(a.creditLimit) : '',
   };
 }
 
 /* --------------------------------- sorting -------------------------------- */
 
-type SortKey = 'name' | 'balance' | 'apr' | 'interest' | 'payment' | 'method' | 'due' | 'payoff';
+type SortKey = 'name' | 'balance' | 'limit' | 'apr' | 'interest' | 'payment' | 'method' | 'due' | 'payoff';
 type SortDir = 'asc' | 'desc';
 interface SortState {
   key: SortKey;
@@ -195,6 +227,7 @@ interface SortState {
 const DEFAULT_DIR: Record<SortKey, SortDir> = {
   name: 'asc',
   balance: 'desc',
+  limit: 'desc',
   apr: 'desc',
   interest: 'desc',
   payment: 'desc',
@@ -220,6 +253,9 @@ function sortValue(a: CreditAccount, key: SortKey, today: string): number {
   switch (key) {
     case 'balance':
       return a.balance;
+    case 'limit':
+      // Lines without a limit sort after every line that has one, in either direction.
+      return hasCreditLimit(a) ? a.creditLimit : Number.NaN;
     case 'apr':
       return a.apr;
     case 'interest':
@@ -246,6 +282,10 @@ function compareAccounts(a: CreditAccount, b: CreditAccount, key: SortKey, today
   }
   const va = sortValue(a, key, today);
   const vb = sortValue(b, key, today);
+  // NaN marks "not set" and is pinned last regardless of direction.
+  const na = Number.isNaN(va);
+  const nb = Number.isNaN(vb);
+  if (na || nb) return na === nb ? 0 : na ? 1 : -1;
   // Comparison, not subtraction — Infinity - Infinity is NaN.
   return va === vb ? 0 : va < vb ? -1 : 1;
 }
@@ -400,6 +440,7 @@ export default function FinancesView() {
   const totalMonthlyInterest = liveAccounts.reduce((s, a) => s + monthlyInterest(a.balance, a.apr), 0);
   const totalPayments = liveAccounts.reduce((s, a) => s + a.monthlyPayment, 0);
   const avgApr = weightedAvgApr(liveAccounts);
+  const credit = creditSummary(liveAccounts);
 
   const avalancheId = liveAccounts.filter((a) => a.balance > 0).sort((a, b) => b.apr - a.apr)[0]?.id;
 
@@ -547,6 +588,24 @@ export default function FinancesView() {
     return <span className="font-medium text-white tabular-nums">{usd(account.balance)}</span>;
   }
 
+  /** The line's credit limit with how much of it is in use; a dash when no limit is set. */
+  function LimitCell({ account }: { account: CreditAccount }) {
+    const util = creditUtilization(account);
+    if (util === null) {
+      return (
+        <span className="text-[#484f58]" title="Edit the account to set its credit limit">
+          —
+        </span>
+      );
+    }
+    return (
+      <span className="tabular-nums" title={`${usd(account.balance)} of ${usd(account.creditLimit!)} in use`}>
+        <span className="text-white">{usd0(account.creditLimit!)}</span>
+        <span className={`ml-1 text-[10px] ${utilizationColor(util)}`}>{pct(util)} used</span>
+      </span>
+    );
+  }
+
   /** Table Payoff column — the same for a stored row and one being edited, so it updates as you type. */
   function PayoffCell({ account, proj }: { account: CreditAccount; proj: PayoffProjection }) {
     if (proj.status === 'ok' && account.balance > 0) {
@@ -621,6 +680,71 @@ export default function FinancesView() {
         ))}
       </div>
 
+      {/* Total credit available — limits minus balances across the lines that have a limit */}
+      <div className="bg-[#161b22] border border-[#30363d] rounded-xl overflow-hidden">
+        <div className="flex items-center gap-2 px-4 py-3 border-b border-[#30363d] bg-[#0d1117]/50">
+          <Wallet className="w-4 h-4 text-[#F97316]" />
+          <h2 className="text-sm font-semibold text-white">Total Credit Available</h2>
+          {previewing && (
+            <span
+              className="inline-block w-1.5 h-1.5 rounded-full bg-[#d29922] animate-pulse"
+              role="img"
+              aria-label="Includes the row you're editing — save to keep it"
+            />
+          )}
+        </div>
+        {credit.limitedCount > 0 ? (
+          <div className="px-4 py-4">
+            <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+              <div>
+                <p className="text-2xl md:text-3xl font-semibold text-[#3fb950] tabular-nums" aria-live="polite">
+                  {usd(credit.available)}
+                </p>
+                <p className="text-xs text-[#8b949e] mt-0.5">
+                  of {usd0(credit.totalLimit)} total limit across {credit.limitedCount}{' '}
+                  {credit.limitedCount === 1 ? 'line' : 'lines'}
+                  {credit.unlimitedCount > 0 && (
+                    <span className="text-[#484f58]">
+                      {' '}
+                      · {credit.unlimitedCount} without a limit set
+                    </span>
+                  )}
+                </p>
+              </div>
+              <div className="text-right">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-[#8b949e]">Credit Usage</p>
+                <p className={`text-lg md:text-xl font-semibold tabular-nums ${utilizationColor(credit.utilization)}`}>
+                  {pct(credit.utilization)}
+                </p>
+                <p className="text-[11px] text-[#8b949e] tabular-nums">{usd(credit.used)} in use</p>
+              </div>
+            </div>
+            <div
+              className="mt-3 h-2 rounded-full bg-[#0d1117] border border-[#30363d] overflow-hidden"
+              role="progressbar"
+              aria-label="Credit usage"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.min(100, Math.round(credit.utilization * 100))}
+            >
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${utilizationBarColor(credit.utilization)}`}
+                style={{ width: `${Math.min(100, credit.utilization * 100)}%` }}
+              />
+            </div>
+            {credit.utilization > 1 && (
+              <p className="mt-2 text-xs text-[#f85149]">
+                Balances exceed the combined limit by {usd(credit.used - credit.totalLimit)}.
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="px-4 py-8 text-center text-sm text-[#8b949e]">
+            Set a credit limit on a line of credit below to see how much room you have left.
+          </div>
+        )}
+      </div>
+
       {/* Balance history */}
       <div className="bg-[#161b22] border border-[#30363d] rounded-xl overflow-hidden">
         <div className="flex items-center gap-2 px-4 py-3 border-b border-[#30363d] bg-[#0d1117]/50">
@@ -691,7 +815,7 @@ export default function FinancesView() {
         {/* Add form */}
         {adding && (
           <div className="px-4 py-3 border-b border-[#30363d] bg-[#0d1117]/30">
-            <div className="grid grid-cols-2 md:grid-cols-7 gap-2">
+            <div className="grid grid-cols-2 md:grid-cols-8 gap-2">
               <input
                 className={inputClass + ' col-span-2 md:col-span-1'}
                 placeholder="Name"
@@ -708,6 +832,17 @@ export default function FinancesView() {
                 inputMode="decimal"
                 value={draft.balance}
                 onChange={(e) => setDraft({ ...draft, balance: e.target.value })}
+              />
+              <input
+                className={inputClass}
+                placeholder="Credit limit $"
+                type="number"
+                min="0"
+                step="0.01"
+                inputMode="decimal"
+                value={draft.creditLimit}
+                onChange={(e) => setDraft({ ...draft, creditLimit: e.target.value })}
+                title="The line's credit limit"
               />
               <input
                 className={inputClass}
@@ -782,6 +917,7 @@ export default function FinancesView() {
               <tr className="text-[11px] uppercase tracking-wide text-[#8b949e] border-b border-[#30363d]">
                 <SortHeader label="Account" sortKey="name" sort={sort} onToggle={toggleSort} align="left" />
                 <SortHeader label="Balance" sortKey="balance" sort={sort} onToggle={toggleSort} />
+                <SortHeader label="Credit Limit" sortKey="limit" sort={sort} onToggle={toggleSort} />
                 <SortHeader label="APR" sortKey="apr" sort={sort} onToggle={toggleSort} />
                 <SortHeader label="Interest/mo" sortKey="interest" sort={sort} onToggle={toggleSort} />
                 <SortHeader label="Payment/mo" sortKey="payment" sort={sort} onToggle={toggleSort} />
@@ -818,6 +954,19 @@ export default function FinancesView() {
                             inputMode="decimal"
                             value={draft.balance}
                             onChange={(e) => setDraft({ ...draft, balance: e.target.value })}
+                          />
+                        </td>
+                        <td className="px-3 py-2">
+                          <input
+                            className={inputClass + ' text-right'}
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            inputMode="decimal"
+                            value={draft.creditLimit}
+                            onChange={(e) => setDraft({ ...draft, creditLimit: e.target.value })}
+                            placeholder="Limit"
+                            title="The line's credit limit"
                           />
                         </td>
                         <td className="px-3 py-2">
@@ -919,6 +1068,9 @@ export default function FinancesView() {
                         <td className="px-3 py-2.5 text-right">
                           <BalanceCell account={a} />
                         </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <LimitCell account={a} />
+                        </td>
                         <td className="px-3 py-2.5 text-right text-[#8b949e] tabular-nums">
                           {a.apr.toFixed(2)}%
                           <AprNoteMark account={a} />
@@ -997,6 +1149,18 @@ export default function FinancesView() {
                   Total Due
                 </td>
                 <td className="px-3 py-2.5 text-right font-semibold text-[#FF8C38] tabular-nums">{usd(totalDebt)}</td>
+                <td className="px-3 py-2.5 text-right text-xs text-[#8b949e] tabular-nums">
+                  {credit.limitedCount > 0 ? (
+                    <>
+                      {usd0(credit.totalLimit)}
+                      <span className={`ml-1 text-[10px] ${utilizationColor(credit.utilization)}`}>
+                        {pct(credit.utilization)} used
+                      </span>
+                    </>
+                  ) : (
+                    '—'
+                  )}
+                </td>
                 <td className="px-3 py-2.5 text-right text-xs text-[#8b949e] tabular-nums">{avgApr.toFixed(2)}%</td>
                 <td className="px-3 py-2.5 text-right text-xs text-[#8b949e] tabular-nums">
                   {usd(totalMonthlyInterest)}
@@ -1035,6 +1199,16 @@ export default function FinancesView() {
                         value={draft.balance}
                         onChange={(e) => setDraft({ ...draft, balance: e.target.value })}
                         placeholder="Balance"
+                      />
+                      <input
+                        className={inputClass}
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        inputMode="decimal"
+                        value={draft.creditLimit}
+                        onChange={(e) => setDraft({ ...draft, creditLimit: e.target.value })}
+                        placeholder="Credit limit $"
                       />
                       <input
                         className={inputClass}
@@ -1123,6 +1297,14 @@ export default function FinancesView() {
                       {a.paymentMethod && (
                         <p className="text-xs text-[#8b949e] mt-0.5">
                           Paid from <span className="text-white">{a.paymentMethod}</span>
+                        </p>
+                      )}
+                      {hasCreditLimit(a) && (
+                        <p className="text-xs text-[#8b949e] mt-0.5 tabular-nums">
+                          Limit <span className="text-white">{usd0(a.creditLimit)}</span>
+                          <span className={`ml-1 ${utilizationColor(creditUtilization(a)!)}`}>
+                            {pct(creditUtilization(a)!)} used
+                          </span>
                         </p>
                       )}
                       <p className="text-xs mt-0.5">

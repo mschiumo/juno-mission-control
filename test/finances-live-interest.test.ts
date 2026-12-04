@@ -32,6 +32,7 @@ function draft(overrides: Partial<AccountDraft> = {}): AccountDraft {
     monthlyPayment: '250',
     dueDay: '15',
     paymentMethod: 'Chase',
+    creditLimit: '',
     ...overrides,
   };
 }
@@ -59,6 +60,7 @@ describe('parseDraft', () => {
       monthlyPayment: 250,
       dueDay: 15,
       paymentMethod: 'Chase',
+      creditLimit: null,
     });
   });
 
@@ -70,6 +72,7 @@ describe('parseDraft', () => {
       monthlyPayment: 0,
       dueDay: null,
       paymentMethod: null,
+      creditLimit: null,
     });
   });
 

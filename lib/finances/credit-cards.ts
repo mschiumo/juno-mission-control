@@ -21,6 +21,8 @@ export interface CreditAccount {
   dueDay?: number;
   /** Free text: which bank account the payment is drawn from, e.g. "Chase" or "CapitalOne Checking". */
   paymentMethod?: string;
+  /** The line's credit limit in dollars. Unset when unknown (e.g. a BNPL plan with no revolving limit). */
+  creditLimit?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -34,6 +36,8 @@ export interface ManualEdit {
   dueDay?: number | null;
   /** Same semantics as dueDay: a string sets it, `null` clears it, omitted keeps it. */
   paymentMethod?: string | null;
+  /** Same semantics as dueDay: a number sets it, `null` clears it, omitted keeps it. */
+  creditLimit?: number | null;
 }
 
 /** Apply an edit from the form to a stored account. */
@@ -53,6 +57,9 @@ export function applyManualEdit(existing: CreditAccount, edit: ManualEdit, now: 
   if (edit.paymentMethod === null) delete next.paymentMethod;
   else if (typeof edit.paymentMethod === 'string') next.paymentMethod = edit.paymentMethod;
 
+  if (edit.creditLimit === null) delete next.creditLimit;
+  else if (typeof edit.creditLimit === 'number') next.creditLimit = edit.creditLimit;
+
   return next;
 }
 
@@ -66,15 +73,18 @@ export interface AccountDraft {
   monthlyPayment: string;
   dueDay: string;
   paymentMethod: string;
+  creditLimit: string;
 }
 
 /**
  * Parse a form draft exactly the way the save path does, so a live preview
  * always shows the numbers that Save would store. Blank or unparseable
- * amounts read as 0; a blank or non-integer due day clears it.
+ * amounts read as 0; a blank or non-integer due day clears it; a blank or
+ * unparseable credit limit clears it (a limit of 0 is not a limit).
  */
 export function parseDraft(draft: AccountDraft): ManualEdit {
   const dueDay = parseInt(draft.dueDay, 10);
+  const creditLimit = parseFloat(draft.creditLimit);
   return {
     name: draft.name,
     balance: parseFloat(draft.balance) || 0,
@@ -82,6 +92,7 @@ export function parseDraft(draft: AccountDraft): ManualEdit {
     monthlyPayment: parseFloat(draft.monthlyPayment) || 0,
     dueDay: draft.dueDay.trim() === '' || !Number.isInteger(dueDay) ? null : dueDay,
     paymentMethod: draft.paymentMethod.trim() === '' ? null : draft.paymentMethod.trim(),
+    creditLimit: draft.creditLimit.trim() === '' || !Number.isFinite(creditLimit) || creditLimit <= 0 ? null : creditLimit,
   };
 }
 
@@ -241,6 +252,52 @@ export function nextPaymentSummary(accounts: CreditAccount[], today: string): Ne
     date,
     amount: due.reduce((s, a) => s + a.monthlyPayment, 0),
     accounts: due.map((a) => ({ id: a.id, name: a.name })),
+  };
+}
+
+/* ------------------------------- credit limits -------------------------------- */
+
+/** Whether the account carries a usable credit limit. */
+export function hasCreditLimit(a: Pick<CreditAccount, 'creditLimit'>): a is { creditLimit: number } {
+  return typeof a.creditLimit === 'number' && Number.isFinite(a.creditLimit) && a.creditLimit > 0;
+}
+
+/** Fraction of an account's limit in use (0–1+, can exceed 1 when over limit); null without a limit. */
+export function creditUtilization(a: Pick<CreditAccount, 'balance' | 'creditLimit'>): number | null {
+  if (!hasCreditLimit(a)) return null;
+  return a.balance / a.creditLimit;
+}
+
+export interface CreditSummary {
+  /** Sum of the limits across accounts that have one. */
+  totalLimit: number;
+  /** Sum of the balances on those same accounts — the debt that counts against a limit. */
+  used: number;
+  /** totalLimit − used, floored at 0 (over-limit shows as 0 available, not negative). */
+  available: number;
+  /** used / totalLimit as a fraction (0 when there are no limits). Can exceed 1. */
+  utilization: number;
+  /** How many accounts contributed a limit, and how many have none set. */
+  limitedCount: number;
+  unlimitedCount: number;
+}
+
+/**
+ * Roll the per-line limits up into a single "how much room is left" figure.
+ * Only accounts with a limit count, in both the numerator and the denominator,
+ * so a BNPL balance with no revolving limit can't make the utilization lie.
+ */
+export function creditSummary(accounts: Array<Pick<CreditAccount, 'balance' | 'creditLimit'>>): CreditSummary {
+  const limited = accounts.filter(hasCreditLimit);
+  const totalLimit = limited.reduce((s, a) => s + (a.creditLimit ?? 0), 0);
+  const used = limited.reduce((s, a) => s + a.balance, 0);
+  return {
+    totalLimit,
+    used,
+    available: Math.max(0, totalLimit - used),
+    utilization: totalLimit > 0 ? used / totalLimit : 0,
+    limitedCount: limited.length,
+    unlimitedCount: accounts.length - limited.length,
   };
 }
 
