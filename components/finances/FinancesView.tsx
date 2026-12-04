@@ -599,7 +599,7 @@ export default function FinancesView() {
       );
     }
     return (
-      <span className="tabular-nums" title={`${usd(account.balance)} of ${usd(account.creditLimit!)} in use`}>
+      <span className="tabular-nums whitespace-nowrap" title={`${usd(account.balance)} of ${usd(account.creditLimit!)} in use`}>
         <span className="text-white">{usd0(account.creditLimit!)}</span>
         <span className={`ml-1 text-[10px] ${utilizationColor(util)}`}>{pct(util)} used</span>
       </span>
@@ -711,7 +711,7 @@ export default function FinancesView() {
                   )}
                 </p>
               </div>
-              <div className="text-right">
+              <div className="sm:text-right">
                 <p className="text-[11px] font-medium uppercase tracking-wide text-[#8b949e]">Credit Usage</p>
                 <p className={`text-lg md:text-xl font-semibold tabular-nums ${utilizationColor(credit.utilization)}`}>
                   {pct(credit.utilization)}
