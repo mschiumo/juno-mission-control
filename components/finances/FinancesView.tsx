@@ -12,7 +12,6 @@ import {
   Check,
   TrendingDown,
   AlertTriangle,
-  Wallet,
   ArrowUp,
   ArrowDown,
   ChevronsUpDown,
@@ -181,11 +180,6 @@ function utilizationColor(fraction: number): string {
   return 'text-[#3fb950]';
 }
 
-function utilizationBarColor(fraction: number): string {
-  if (fraction >= UTIL_HIGH) return 'bg-[#f85149]';
-  if (fraction >= UTIL_WARN) return 'bg-[#d29922]';
-  return 'bg-[#3fb950]';
-}
 
 /* --------------------------------- helpers -------------------------------- */
 
@@ -527,6 +521,25 @@ export default function FinancesView() {
   const stats = [
     { label: 'Total Debt', value: usd(totalDebt), accent: true },
     {
+      label: 'Credit Available',
+      value: credit.limitedCount > 0 ? usd(credit.available) : '—',
+      sub:
+        credit.limitedCount > 0
+          ? [
+              `${pct(credit.utilization)} used`,
+              credit.utilization > 1
+                ? `over by ${usd0(credit.used - credit.totalLimit)}`
+                : `of ${usd0(credit.totalLimit)} limit`,
+              credit.unlimitedCount > 0 ? `${credit.unlimitedCount} no limit` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : 'set a credit limit on an account',
+      positive: credit.limitedCount > 0 && credit.utilization < UTIL_WARN,
+      warn: credit.limitedCount > 0 && credit.utilization >= UTIL_WARN && credit.utilization < UTIL_HIGH,
+      danger: credit.limitedCount > 0 && credit.utilization >= UTIL_HIGH,
+    },
+    {
       label: 'Monthly Interest',
       value: usd0(totalMonthlyInterest),
       sub: `${usd0(totalMonthlyInterest * 12)}/yr`,
@@ -649,7 +662,7 @@ export default function FinancesView() {
   return (
     <div className="space-y-5 animate-fade-up">
       {/* Summary strip */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
         {stats.map((s) => (
           <div key={s.label} className="bg-[#161b22] border border-[#30363d] rounded-xl px-4 py-3">
             <p className="text-[11px] font-medium uppercase tracking-wide text-[#8b949e]">
@@ -666,11 +679,13 @@ export default function FinancesView() {
               className={`mt-1 text-lg md:text-xl font-semibold ${
                 s.accent
                   ? 'text-[#FF8C38]'
-                  : s.positive
-                    ? 'text-[#3fb950]'
-                    : s.warn
-                      ? 'text-[#d29922]'
-                      : 'text-white'
+                  : s.danger
+                    ? 'text-[#f85149]'
+                    : s.positive
+                      ? 'text-[#3fb950]'
+                      : s.warn
+                        ? 'text-[#d29922]'
+                        : 'text-white'
               }`}
             >
               {s.value}
@@ -678,71 +693,6 @@ export default function FinancesView() {
             {s.sub && <p className="text-[11px] text-[#8b949e] mt-0.5">{s.sub}</p>}
           </div>
         ))}
-      </div>
-
-      {/* Total credit available — limits minus balances across the lines that have a limit */}
-      <div className="bg-[#161b22] border border-[#30363d] rounded-xl overflow-hidden">
-        <div className="flex items-center gap-2 px-4 py-3 border-b border-[#30363d] bg-[#0d1117]/50">
-          <Wallet className="w-4 h-4 text-[#F97316]" />
-          <h2 className="text-sm font-semibold text-white">Total Credit Available</h2>
-          {previewing && (
-            <span
-              className="inline-block w-1.5 h-1.5 rounded-full bg-[#d29922] animate-pulse"
-              role="img"
-              aria-label="Includes the row you're editing — save to keep it"
-            />
-          )}
-        </div>
-        {credit.limitedCount > 0 ? (
-          <div className="px-4 py-4">
-            <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-              <div>
-                <p className="text-2xl md:text-3xl font-semibold text-[#3fb950] tabular-nums" aria-live="polite">
-                  {usd(credit.available)}
-                </p>
-                <p className="text-xs text-[#8b949e] mt-0.5">
-                  of {usd0(credit.totalLimit)} total limit across {credit.limitedCount}{' '}
-                  {credit.limitedCount === 1 ? 'line' : 'lines'}
-                  {credit.unlimitedCount > 0 && (
-                    <span className="text-[#484f58]">
-                      {' '}
-                      · {credit.unlimitedCount} without a limit set
-                    </span>
-                  )}
-                </p>
-              </div>
-              <div className="sm:text-right">
-                <p className="text-[11px] font-medium uppercase tracking-wide text-[#8b949e]">Credit Usage</p>
-                <p className={`text-lg md:text-xl font-semibold tabular-nums ${utilizationColor(credit.utilization)}`}>
-                  {pct(credit.utilization)}
-                </p>
-                <p className="text-[11px] text-[#8b949e] tabular-nums">{usd(credit.used)} in use</p>
-              </div>
-            </div>
-            <div
-              className="mt-3 h-2 rounded-full bg-[#0d1117] border border-[#30363d] overflow-hidden"
-              role="progressbar"
-              aria-label="Credit usage"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.min(100, Math.round(credit.utilization * 100))}
-            >
-              <div
-                className={`h-full rounded-full transition-all duration-300 ${utilizationBarColor(credit.utilization)}`}
-                style={{ width: `${Math.min(100, credit.utilization * 100)}%` }}
-              />
-            </div>
-            {credit.utilization > 1 && (
-              <p className="mt-2 text-xs text-[#f85149]">
-                Balances exceed the combined limit by {usd(credit.used - credit.totalLimit)}.
-              </p>
-            )}
-          </div>
-        ) : (
-          <div className="px-4 py-8 text-center text-sm text-[#8b949e]">
-            Set a credit limit on a line of credit below to see how much room you have left.
-          </div>
-        )}
       </div>
 
       {/* Balance history */}
