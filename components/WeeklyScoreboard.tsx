@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
   ClipboardCheck, Loader2, LineChart,
-  Dumbbell, BookOpen, PenLine,
+  Dumbbell, BookOpen, PenLine, Flame,
 } from 'lucide-react';
 
 // The weekly review numbers from MJ's 3/6/12-month plan: trading P&L (auto,
@@ -18,6 +18,8 @@ interface Scoreboard {
     pnlGross?: number;
     pnlFees?: number;
     pnlTrades: number;
+    /** Consecutive green days on the trading Journal calendar (0 = none). */
+    pnlWinStreak?: number;
     journal: number;
     training: number;
     writing: { days: number; goal: number } | null;
@@ -131,6 +133,18 @@ export default function WeeklyScoreboard({ variant = 'inline' }: { variant?: 'in
             <div className={headCls}>
               {tileIcon(LineChart)}
               <span className={labelCls}>Trading P&L</span>
+              {/* Win streak: consecutive green days on the Journal calendar.
+                  Only ever shows a winning run — a red day simply hides it. */}
+              {(numbers!.pnlWinStreak ?? 0) > 0 && (
+                <span
+                  className={`ml-auto inline-flex items-center gap-1 rounded-full bg-[#22c55e]/10 border border-[#22c55e]/30 text-[#22c55e] font-semibold tabular-nums whitespace-nowrap ${
+                    card ? 'px-2 py-0.5 text-[11px]' : 'px-1.5 py-px text-[9px]'
+                  }`}
+                >
+                  <Flame className={card ? 'w-3.5 h-3.5' : 'w-2.5 h-2.5'} />
+                  {numbers!.pnlWinStreak}-day streak
+                </span>
+              )}
             </div>
             <span
               className={`${numCls} ${
