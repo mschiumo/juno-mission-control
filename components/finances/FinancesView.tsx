@@ -526,7 +526,7 @@ export default function FinancesView() {
       sub:
         credit.limitedCount > 0
           ? [
-              `${pct(credit.utilization)} used`,
+              `${usd0(credit.used)} used (${pct(credit.utilization)})`,
               credit.utilization > 1
                 ? `over by ${usd0(credit.used - credit.totalLimit)}`
                 : `of ${usd0(credit.totalLimit)} limit`,
