@@ -54,7 +54,22 @@ function parseAccountFields(body: Record<string, unknown>): ManualEdit | NextRes
     paymentMethod = trimmed === '' ? null : trimmed;
   }
 
-  return { name: name.slice(0, 80), balance, apr, monthlyPayment, dueDay, paymentMethod };
+  // Credit limit: absent = leave as is; null/'' = clear; otherwise a positive dollar amount.
+  let creditLimit: number | null | undefined;
+  if (body.creditLimit === null || body.creditLimit === '') {
+    creditLimit = null;
+  } else if (body.creditLimit !== undefined) {
+    const n = Number(body.creditLimit);
+    if (!Number.isFinite(n) || n <= 0) {
+      return NextResponse.json(
+        { success: false, error: 'Credit limit must be a positive amount' },
+        { status: 400 },
+      );
+    }
+    creditLimit = n;
+  }
+
+  return { name: name.slice(0, 80), balance, apr, monthlyPayment, dueDay, paymentMethod, creditLimit };
 }
 
 // GET — list accounts + history; seeds the owner's initial accounts on first run.
@@ -89,7 +104,7 @@ export async function GET() {
   }
 }
 
-// POST — add an account. Body: { name, balance, apr, monthlyPayment?, dueDay?, paymentMethod? }
+// POST — add an account. Body: { name, balance, apr, monthlyPayment?, dueDay?, paymentMethod?, creditLimit? }
 export async function POST(request: NextRequest) {
   const { userId, error: authError } = await requireOwner();
   if (authError) return authError;
@@ -100,11 +115,12 @@ export async function POST(request: NextRequest) {
 
     const accounts = (await readAccounts(userId)) ?? [];
     const now = new Date().toISOString();
-    const { dueDay, paymentMethod, ...fields } = parsed;
+    const { dueDay, paymentMethod, creditLimit, ...fields } = parsed;
     accounts.push({
       ...fields,
       ...(typeof dueDay === 'number' ? { dueDay } : {}),
       ...(typeof paymentMethod === 'string' ? { paymentMethod } : {}),
+      ...(typeof creditLimit === 'number' ? { creditLimit } : {}),
       id: randomUUID(),
       createdAt: now,
       updatedAt: now,
@@ -121,7 +137,7 @@ export async function POST(request: NextRequest) {
   }
 }
 
-// PUT — update an account. Body: { id, name, balance, apr, monthlyPayment, dueDay?, paymentMethod? }
+// PUT — update an account. Body: { id, name, balance, apr, monthlyPayment, dueDay?, paymentMethod?, creditLimit? }
 export async function PUT(request: NextRequest) {
   const { userId, error: authError } = await requireOwner();
   if (authError) return authError;
