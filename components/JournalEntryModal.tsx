@@ -1,13 +1,17 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Loader2, Trash2, Pencil, Target, Check, Minus, ChevronLeft, ChevronRight } from 'lucide-react';
+import { X, Loader2, Trash2, Pencil, Target, Check, Minus, ChevronLeft, ChevronRight, History } from 'lucide-react';
 import { getTodayInEST } from '@/lib/date-utils';
 import {
   MOODS, buildEntryPrompts, hasContent, moodOf, sleepOf,
   type JournalPrompt, type PromptDef, type GoalReview,
 } from '@/lib/journal-prompts';
+import {
+  JOURNAL_DRAFT_INTERVAL_MS, readJournalDraft, writeJournalDraft, clearJournalDraft,
+  sameAnswers, sameReviews, draftIsRecoverable, type JournalDraft,
+} from '@/lib/journal-draft';
 
 function longLabel(date: string): string {
   return new Date(date + 'T12:00:00').toLocaleDateString('en-US', {
@@ -39,7 +43,12 @@ export default function JournalEntryModal({
   onSaved: () => void;
 }) {
   const existed = hasContent(initialPrompts || undefined);
-  const [prompts, setPrompts] = useState<JournalPrompt[]>(buildEntryPrompts(textPrompts, initialPrompts));
+  // What the server had for this day when the modal opened, in form shape —
+  // the baseline that "unsaved edits" are measured against. Captured once per
+  // open (the modal unmounts on close) so a parent refetch mid-edit can't shift
+  // it under the autosave loop.
+  const [baseline] = useState<JournalPrompt[]>(() => buildEntryPrompts(textPrompts, initialPrompts));
+  const [prompts, setPrompts] = useState<JournalPrompt[]>(baseline);
   const [mode, setMode] = useState<'view' | 'edit'>(existed ? 'view' : 'edit');
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -54,11 +63,86 @@ export default function JournalEntryModal({
   const [goals, setGoals] = useState<GoalLite[] | null>(isToday ? null : []);
   const [reviewStep, setReviewStep] = useState(false);
   const [goalIdx, setGoalIdx] = useState(0);
-  const [reviews, setReviews] = useState<Record<string, ReviewAnswer>>(() =>
+  const [baselineReviews] = useState<Record<string, ReviewAnswer>>(() =>
     Object.fromEntries(
       (initialGoalReviews || []).map((r) => [r.goalId, { madeProgress: r.madeProgress, note: r.note || '' }]),
     ),
   );
+  const [reviews, setReviews] = useState<Record<string, ReviewAnswer>>(baselineReviews);
+
+  // --- Unsaved-draft backup (localStorage) ---
+  // A misclick on the backdrop closes the modal; without this, everything typed
+  // is gone. While editing we snapshot unsaved answers every few seconds and on
+  // close; reopening the same day offers to restore them.
+  // `pendingDraft`: a recoverable draft found on open, awaiting the user's yes/no.
+  // `draftReady`: true once that decision is made (or no draft existed) — the
+  // autosave loop stays off until then so it can't clobber the stored draft.
+  const [pendingDraft, setPendingDraft] = useState<JournalDraft | null>(null);
+  const [draftReady, setDraftReady] = useState(false);
+  const [backedUpAt, setBackedUpAt] = useState<number | null>(null);
+  // Latest form state for the interval/unmount flush (avoids stale closures).
+  const latestRef = useRef({ prompts, reviews });
+  latestRef.current = { prompts, reviews };
+  // Set once the entry is saved or deleted so the unmount flush doesn't
+  // resurrect a draft of what was just persisted.
+  const settledRef = useRef(false);
+
+  // On open: look for a draft from a previous, unsaved session of this day.
+  useEffect(() => {
+    const draft = readJournalDraft(date);
+    if (draft && draftIsRecoverable(draft, baseline, baselineReviews)) {
+      setPendingDraft(draft);
+      return; // wait for the user's decision before enabling autosave
+    }
+    if (draft) clearJournalDraft(date); // stale copy of what's already saved
+    setDraftReady(true);
+  }, [date, baseline, baselineReviews]);
+
+  // Periodic backup while editing + a final flush when the modal unmounts
+  // (backdrop click, Escape, X — any close that isn't a successful save).
+  useEffect(() => {
+    if (!draftReady) return;
+    const persist = () => {
+      if (settledRef.current) return;
+      const { prompts: cur, reviews: curReviews } = latestRef.current;
+      const dirty = !sameAnswers(cur, baseline) || !sameReviews(curReviews, baselineReviews);
+      if (dirty) {
+        const written = writeJournalDraft(date, { prompts: cur, reviews: curReviews });
+        if (written) setBackedUpAt(written.savedAt);
+      } else {
+        // Back to exactly what's saved — nothing worth offering next time.
+        clearJournalDraft(date);
+        setBackedUpAt(null);
+      }
+    };
+    const id = window.setInterval(persist, JOURNAL_DRAFT_INTERVAL_MS);
+    return () => {
+      window.clearInterval(id);
+      persist();
+    };
+  }, [draftReady, date, baseline, baselineReviews]);
+
+  function restoreDraft() {
+    if (!pendingDraft) return;
+    // Re-shape through the current prompt config so a prompt the user has
+    // since removed/renamed doesn't leak back in.
+    setPrompts(buildEntryPrompts(textPrompts, pendingDraft.prompts));
+    setReviews(
+      Object.fromEntries(
+        Object.entries(pendingDraft.reviews).map(([id, r]) => [id, { madeProgress: r.madeProgress, note: r.note ?? '' }]),
+      ),
+    );
+    setBackedUpAt(pendingDraft.savedAt || null);
+    setMode('edit');
+    setPendingDraft(null);
+    setDraftReady(true);
+  }
+
+  function discardDraft() {
+    clearJournalDraft(date);
+    setPendingDraft(null);
+    setDraftReady(true);
+  }
 
   // Close on Escape
   useEffect(() => {
@@ -150,6 +234,8 @@ export default function JournalEntryModal({
       });
       const data = await res.json();
       if (data.success) {
+        settledRef.current = true;
+        clearJournalDraft(date);
         refreshHabits();
         onSaved();
         onClose();
@@ -176,6 +262,8 @@ export default function JournalEntryModal({
     setDeleting(true);
     try {
       await fetch(`/api/personal-journal?date=${date}`, { method: 'DELETE' });
+      settledRef.current = true;
+      clearJournalDraft(date);
       refreshHabits();
       onSaved();
       onClose();
@@ -188,7 +276,8 @@ export default function JournalEntryModal({
 
   function cancelEdit() {
     if (existed) {
-      setPrompts(buildEntryPrompts(textPrompts, initialPrompts));
+      setPrompts(baseline);
+      setReviews(baselineReviews);
       setConfirmDelete(false);
       setReviewStep(false);
       setGoalIdx(0);
@@ -224,7 +313,7 @@ export default function JournalEntryModal({
             </div>
           </div>
           <div className="flex items-center gap-1 flex-shrink-0">
-            {mode === 'view' && (
+            {mode === 'view' && !pendingDraft && (
               <button
                 onClick={() => setMode('edit')}
                 title="Edit entry"
@@ -243,7 +332,42 @@ export default function JournalEntryModal({
         </div>
 
         {/* Body */}
-        {mode === 'view' ? (
+        {pendingDraft ? (
+          /* ---- Unsaved-draft recovery prompt ---- */
+          <div className="px-5 py-10 flex flex-col items-center text-center">
+            <div className="w-11 h-11 rounded-full bg-[#F97316]/15 text-[#F97316] flex items-center justify-center mb-4">
+              <History className="w-5 h-5" />
+            </div>
+            <p className="text-sm font-semibold text-white">You have data that hasn&apos;t been logged.</p>
+            <p className="text-sm text-[#8b949e] mt-1">Would you like to continue editing?</p>
+            {pendingDraft.savedAt > 0 && (
+              <p className="text-[11px] text-[#6e7681] mt-2">
+                Backed up{' '}
+                {new Date(pendingDraft.savedAt).toLocaleString('en-US', {
+                  month: 'short',
+                  day: 'numeric',
+                  hour: 'numeric',
+                  minute: '2-digit',
+                })}
+              </p>
+            )}
+            <div className="flex items-center gap-2 mt-5">
+              <button
+                onClick={discardDraft}
+                className="px-4 py-1.5 rounded-lg border border-[#30363d] text-sm font-medium text-[#8b949e] hover:text-white hover:bg-[#30363d] transition-colors"
+              >
+                No, start fresh
+              </button>
+              <button
+                onClick={restoreDraft}
+                autoFocus
+                className="px-4 py-1.5 rounded-lg bg-[#F97316] hover:bg-[#ea6c08] text-white text-sm font-medium transition-colors"
+              >
+                Yes, continue editing
+              </button>
+            </div>
+          </div>
+        ) : mode === 'view' ? (
           <div className="px-5 py-5 space-y-4">
             {sleepVal > 0 && (
               <div>
@@ -482,7 +606,7 @@ export default function JournalEntryModal({
         )}
 
         {/* Footer (edit mode) */}
-        {mode === 'edit' && reviewStep && (
+        {mode === 'edit' && !pendingDraft && reviewStep && (
           <div className="sticky bottom-0 bg-[#0d1117]/80 backdrop-blur-sm border-t border-[#30363d] px-5 py-3 flex items-center justify-between">
             <button
               onClick={() => (goalIdx > 0 ? setGoalIdx((i) => i - 1) : setReviewStep(false))}
@@ -508,7 +632,7 @@ export default function JournalEntryModal({
             </div>
           </div>
         )}
-        {mode === 'edit' && !reviewStep && (
+        {mode === 'edit' && !pendingDraft && !reviewStep && (
           <div className="sticky bottom-0 bg-[#0d1117]/80 backdrop-blur-sm border-t border-[#30363d] px-5 py-3 flex items-center justify-between">
             <div>
               {existed &&
@@ -533,6 +657,12 @@ export default function JournalEntryModal({
                 ))}
             </div>
             <div className="flex items-center gap-2">
+              {backedUpAt && (
+                <span className="hidden sm:inline text-[10px] text-[#6e7681] tabular-nums mr-1">
+                  Draft backed up{' '}
+                  {new Date(backedUpAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                </span>
+              )}
               <button
                 onClick={cancelEdit}
                 disabled={saving}
