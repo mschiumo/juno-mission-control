@@ -28,6 +28,7 @@ import {
 import {
   CreditAccount,
   AccountDraft,
+  splitByUse,
   BalanceSnapshot,
   PayoffProjection,
   monthlyInterest,
@@ -207,6 +208,10 @@ function draftFrom(a: CreditAccount): Draft {
     creditLimit: hasCreditLimit(a) ? String(a.creditLimit) : '',
   };
 }
+
+/** Divider row between the lines carrying a balance and the ones at $0. */
+const NOT_IN_USE = 'not-in-use';
+type CreditRow = CreditAccount | typeof NOT_IN_USE;
 
 /* --------------------------------- sorting -------------------------------- */
 
@@ -444,11 +449,13 @@ export default function FinancesView() {
   const nextPayment = nextPaymentSummary(liveAccounts, today);
 
   /**
-   * What both the table and the mobile cards render. Ordered by the STORED
-   * values so a row doesn't jump around the table while its balance is being
-   * typed, but each row carries its live values. Stable — ties keep server order.
+   * What both the table and the mobile cards render. Ordered and grouped by
+   * the STORED values so a row doesn't jump around the table while its
+   * balance is being typed, but each row carries its live values. Stable —
+   * ties keep server order. Lines at $0 sit below a "Not in use" divider,
+   * which is omitted when every line carries a balance.
    */
-  const sortedAccounts = useMemo(() => {
+  const creditRows = useMemo((): CreditRow[] => {
     const liveById = new Map(liveAccounts.map((a) => [a.id, a]));
     const ordered = !sort
       ? accounts
@@ -459,7 +466,11 @@ export default function FinancesView() {
             return c !== 0 ? c * (sort.dir === 'asc' ? 1 : -1) : x.i - y.i;
           })
           .map(({ a }) => a);
-    return ordered.map((a) => liveById.get(a.id) ?? a);
+    const { inUse, notInUse } = splitByUse(ordered);
+    const live = (a: CreditAccount) => liveById.get(a.id) ?? a;
+    return notInUse.length === 0
+      ? inUse.map(live)
+      : [...inUse.map(live), NOT_IN_USE, ...notInUse.map(live)];
   }, [accounts, liveAccounts, sort, today]);
 
   /** Click a header: sort by it, or flip the direction if it's already active. */
@@ -878,7 +889,19 @@ export default function FinancesView() {
               </tr>
             </thead>
             <tbody>
-              {sortedAccounts.map((a) => {
+              {creditRows.map((a) => {
+                if (a === NOT_IN_USE) {
+                  return (
+                    <tr key={NOT_IN_USE} className="border-b border-[#30363d]">
+                      <td
+                        colSpan={10}
+                        className="px-4 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#8b949e] bg-[#0d1117]/50"
+                      >
+                        Not in use
+                      </td>
+                    </tr>
+                  );
+                }
                 const editing = editingId === a.id;
                 const proj = projectPayoff(a.balance, a.apr, a.monthlyPayment);
                 return (
@@ -1126,7 +1149,17 @@ export default function FinancesView() {
 
         {/* Mobile cards */}
         <div className="md:hidden divide-y divide-[#30363d]/60">
-          {sortedAccounts.map((a) => {
+          {creditRows.map((a) => {
+            if (a === NOT_IN_USE) {
+              return (
+                <div
+                  key={NOT_IN_USE}
+                  className="px-4 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#8b949e] bg-[#0d1117]/50"
+                >
+                  Not in use
+                </div>
+              );
+            }
             const editing = editingId === a.id;
             const proj = projectPayoff(a.balance, a.apr, a.monthlyPayment);
             return (

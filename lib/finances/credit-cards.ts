@@ -307,3 +307,15 @@ export function weightedAvgApr(accounts: Array<Pick<CreditAccount, 'balance' | '
   if (total <= 0) return 0;
   return accounts.reduce((s, a) => s + a.apr * a.balance, 0) / total;
 }
+
+/**
+ * Lines carrying a balance, then the ones at $0, each group keeping the order
+ * it was given. The Finances table shows the second group under a
+ * "Not in use" divider.
+ */
+export function splitByUse<T extends Pick<CreditAccount, 'balance'>>(accounts: T[]): { inUse: T[]; notInUse: T[] } {
+  return {
+    inUse: accounts.filter((a) => a.balance > 0),
+    notInUse: accounts.filter((a) => a.balance <= 0),
+  };
+}
