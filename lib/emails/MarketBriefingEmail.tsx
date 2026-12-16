@@ -438,6 +438,7 @@ export function MarketBriefingEmail({ date, indices, stocks, crypto, futures, cr
                 <Row>
                   <Column style={{ width: '100%', verticalAlign: 'top' as const }}>
                     <Text style={moverHeadline}>
+                      <Link href={getTickerUrl(mover.symbol)} style={moverLink}>{mover.symbol}</Link>
                       <span style={{
                         ...moverMoveBadge,
                         backgroundColor: isDown ? P.negativeDim : P.positiveDim,
@@ -446,7 +447,6 @@ export function MarketBriefingEmail({ date, indices, stocks, crypto, futures, cr
                       }}>
                         {mover.move}
                       </span>
-                      <Link href={getTickerUrl(mover.symbol)} style={moverLink}>{mover.symbol}</Link>
                     </Text>
                     <Text style={moverReason}>{mover.reason}</Text>
                   </Column>
@@ -755,7 +755,7 @@ const moverMoveBadge: React.CSSProperties = {
   fontWeight: 700,
   padding: '2px 9px',
   borderRadius: '5px',
-  margin: '0 10px 0 0',
+  margin: '0 0 0 10px',
   minWidth: '44px',
   textAlign: 'center' as const,
   verticalAlign: 'middle' as const,
