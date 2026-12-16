@@ -145,10 +145,15 @@ export const SEED_ACCOUNTS: Array<Pick<CreditAccount, 'name' | 'balance' | 'apr'
 /**
  * Footnote shown next to an account's APR when the rate is scheduled to change.
  * Keyed by account name because accounts are hand-entered and have no stable id.
+ * First matching entry wins.
  */
+const APR_NOTES: ReadonlyArray<{ match: RegExp; note: string }> = [
+  { match: /citi/i, note: 'APR increases to 21.74% after 8/17/2028' },
+  { match: /slate/i, note: 'APR increases to 28.74% in October 2028' },
+];
+
 export function aprNote(account: Pick<CreditAccount, 'name'>): string | null {
-  if (/citi/i.test(account.name)) return 'APR increases to 21.74% after 8/17/2028';
-  return null;
+  return APR_NOTES.find((n) => n.match.test(account.name))?.note ?? null;
 }
 
 /** Interest accrued in one month at the account's APR (monthly compounding). */
