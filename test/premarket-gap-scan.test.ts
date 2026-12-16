@@ -87,6 +87,12 @@ describe('rankGapCandidates', () => {
     });
   });
 
+  it('keeps sub-$5 names when there is no price floor', () => {
+    const penny = premarketSnap('TMC', { prevClose: 1.7, minClose: 1.87, av: 775_000 });
+    const r = rankGapCandidates([penny], P, { TMC: 5_770_000 });
+    expect(r.gainers.map((g) => g.symbol)).toEqual(['TMC']);
+  });
+
   it('enforces the dollar-volume floor separately from the share floor', () => {
     const cheap = premarketSnap('CHEAP', { prevClose: 5, minClose: 5.5, av: 40_000 }); // $220k
     const r = rankGapCandidates([cheap], P, { CHEAP: 3_000_000 });
@@ -160,9 +166,13 @@ describe('formatting', () => {
     expect(tickerLine([{ symbol: 'NVDA' }, { symbol: 'TSLA' }])).toBe('NVDA TSLA');
   });
 
+  it('describeGapParams shows a price range when a floor is set', () => {
+    expect(describeGapParams({ ...P, minPrice: 5 })).toContain('$5–$500');
+  });
+
   it('describeGapParams summarises the owner thresholds', () => {
     expect(describeGapParams(P)).toBe(
-      'gap ≥ 5% · pre-market vol ≥ 25K · $ vol ≥ $250K · 90-day avg vol ≥ 1.0M · $5–$500 · cap ≥ $50.0M',
+      'gap ≥ 5% · pre-market vol ≥ 25K · $ vol ≥ $250K · 90-day avg vol ≥ 1.0M · ≤ $500 · cap ≥ $50.0M',
     );
   });
 });

@@ -44,6 +44,7 @@ export interface PremarketGapParams {
   minPremarketDollarVolume: number;
   /** Minimum 90-day average daily volume (shares). */
   minAvgDailyVolume: number;
+  /** 0 means no floor. */
   minPrice: number;
   maxPrice: number;
   /** Minimum market cap in USD; names with no reported cap are dropped. */
@@ -64,7 +65,7 @@ export const DEFAULT_PREMARKET_GAP_PARAMS: PremarketGapParams = {
   minPremarketVolume: 25_000,
   minPremarketDollarVolume: 250_000,
   minAvgDailyVolume: 1_000_000,
-  minPrice: 5,
+  minPrice: 0, // no floor — sub-$5 gappers are wanted
   maxPrice: 500,
   minMarketCap: 50_000_000,
   perSide: 10,
@@ -341,7 +342,7 @@ export function describeGapParams(p: PremarketGapParams): string {
     `pre-market vol ≥ ${formatCompactNumber(p.minPremarketVolume)}`,
     `$ vol ≥ $${formatCompactNumber(p.minPremarketDollarVolume)}`,
     `90-day avg vol ≥ ${formatCompactNumber(p.minAvgDailyVolume)}`,
-    `$${p.minPrice}–$${p.maxPrice}`,
+    p.minPrice > 0 ? `$${p.minPrice}–$${p.maxPrice}` : `≤ $${p.maxPrice}`,
     `cap ≥ $${formatCompactNumber(p.minMarketCap)}`,
   ].join(' · ');
 }
