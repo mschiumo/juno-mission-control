@@ -14,6 +14,9 @@
  *   - `prevDay.c` is the prior regular-session close
  *
  * Pipeline (the pure steps are exported for tests):
+ *   0. fund exclusion — every active ETF/ETN/ETS/ETV/fund ticker from the
+ *      reference API (cached in Redis for a week) is removed before ranking,
+ *      so leveraged and inverse products are never considered
  *   1. rankGapCandidates — symbol / price / volume / dollar-volume / 90-day
  *      average-volume / gap filters, each side ranked by |gap|
  *   2. market-cap filter via one reference lookup per finalist (the snapshot
@@ -28,10 +31,18 @@ import {
   type PolygonSnapshot,
 } from '@/lib/gap-scanner-polygon';
 import { getAvgVolumeMap } from '@/lib/avg-volume';
+import { getRedisClient } from '@/lib/redis';
 
 const POLYGON_API_KEY = process.env.POLYGON_API_KEY;
 const DETAILS_CONCURRENCY = 6;
 const DETAILS_TIMEOUT_MS = 10_000;
+
+/** Reference-API ticker types that are funds, not operating companies. */
+const FUND_TYPES = ['ETF', 'ETN', 'ETS', 'ETV', 'FUND', 'SP'] as const;
+const FUND_CACHE_KEY = 'premarket_gaps:fund_symbols';
+const FUND_CACHE_TTL_S = 7 * 24 * 3600;
+const FUND_PAGE_LIMIT = 1000;
+const FUND_MAX_PAGES_PER_TYPE = 20;
 
 // ── Parameters ──────────────────────────────────────────────────────────────
 
@@ -51,7 +62,12 @@ export interface PremarketGapParams {
   minMarketCap: number;
   /** How many names to keep on each side. */
   perSide: number;
-  /** How many ranked candidates per side get a market-cap lookup. */
+  /**
+   * How many ranked candidates per side get a market-cap lookup. Generous
+   * because the top of each side is crowded with leveraged ETFs and sub-cap
+   * names that only the reference lookup can identify (12/16: 40 lookups
+   * filled just 6 of 10 gainers).
+   */
   capLookupBudgetPerSide: number;
 }
 
@@ -69,7 +85,7 @@ export const DEFAULT_PREMARKET_GAP_PARAMS: PremarketGapParams = {
   maxPrice: 500,
   minMarketCap: 50_000_000,
   perSide: 10,
-  capLookupBudgetPerSide: 40,
+  capLookupBudgetPerSide: 120,
 };
 
 // ── Types ───────────────────────────────────────────────────────────────────
@@ -99,6 +115,8 @@ export interface RankStats {
   passed: number;
   skipped: {
     symbol: number;
+    /** On the cached fund list (ETF/ETN/ETS/ETV/fund). */
+    fund: number;
     price: number;
     noAvgVolume: number;
     avgVolume: number;
@@ -108,6 +126,8 @@ export interface RankStats {
   };
   /** Where the average-volume floor came from. */
   avgVolumeSource: 'avg_vol:map' | 'prevDay';
+  /** Size of the fund exclusion list that was applied (0 = unavailable this run). */
+  fundSymbols: number;
 }
 
 export interface PremarketGapResult {
@@ -153,14 +173,16 @@ export function rankGapCandidates(
   snapshots: PolygonSnapshot[],
   params: PremarketGapParams,
   avgVolumeMap: Record<string, number> | null,
+  fundSymbols: ReadonlySet<string> = new Set(),
 ): { gainers: GapCandidate[]; losers: GapCandidate[]; stats: RankStats } {
   const gainers: GapCandidate[] = [];
   const losers: GapCandidate[] = [];
-  const skipped = { symbol: 0, price: 0, noAvgVolume: 0, avgVolume: 0, volume: 0, dollarVolume: 0, gap: 0 };
+  const skipped = { symbol: 0, fund: 0, price: 0, noAvgVolume: 0, avgVolume: 0, volume: 0, dollarVolume: 0, gap: 0 };
 
   for (const snap of snapshots) {
     const symbol = (snap.ticker || '').toUpperCase();
     if (!PLAIN_SYMBOL.test(symbol) || isETFOrDerivative(symbol)) { skipped.symbol++; continue; }
+    if (fundSymbols.has(symbol)) { skipped.fund++; continue; }
 
     const previousClose = snap.prevDay?.c ?? 0;
     const price = resolveSnapshotPrice(snap);
@@ -204,8 +226,67 @@ export function rankGapCandidates(
       passed: gainers.length + losers.length,
       skipped,
       avgVolumeSource: avgVolumeMap ? 'avg_vol:map' : 'prevDay',
+      fundSymbols: fundSymbols.size,
     },
   };
+}
+
+// ── Step 0: fund exclusion list ─────────────────────────────────────────────
+
+/**
+ * Every active ticker of a fund type, straight from the reference API
+ * (paginated, ~1000 per page). Throws on a failed page so a partial list is
+ * never cached as complete.
+ */
+export async function fetchFundSymbols(): Promise<Set<string>> {
+  if (!POLYGON_API_KEY) throw new Error('POLYGON_API_KEY environment variable is required');
+  const out = new Set<string>();
+  for (const type of FUND_TYPES) {
+    let url: string | undefined =
+      `https://api.polygon.io/v3/reference/tickers?market=stocks&type=${type}&active=true&limit=${FUND_PAGE_LIMIT}&apiKey=${POLYGON_API_KEY}`;
+    for (let page = 0; url && page < FUND_MAX_PAGES_PER_TYPE; page++) {
+      const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(DETAILS_TIMEOUT_MS * 3) });
+      if (!res.ok) throw new Error(`reference tickers ${type} page ${page}: ${res.status}`);
+      const body = (await res.json()) as { results?: { ticker?: string }[]; next_url?: string };
+      for (const r of body.results ?? []) if (r.ticker) out.add(r.ticker.toUpperCase());
+      url = body.next_url ? `${body.next_url}&apiKey=${POLYGON_API_KEY}` : undefined;
+    }
+  }
+  return out;
+}
+
+/**
+ * Fund list from Redis, rebuilt from the reference API when missing (cached
+ * for a week — fund launches are rare and the downstream type gate still
+ * catches a brand-new one). Never throws: an empty set means "unavailable",
+ * which the stats surface as fundSymbols: 0.
+ */
+export async function getFundSymbols(): Promise<Set<string>> {
+  let redis: Awaited<ReturnType<typeof getRedisClient>> | null = null;
+  try {
+    redis = await getRedisClient();
+    const raw = await redis.get(FUND_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { symbols?: string[] };
+      if (Array.isArray(parsed.symbols) && parsed.symbols.length > 0) return new Set(parsed.symbols);
+    }
+  } catch (err) {
+    console.warn('[PremarketGaps] fund list cache read failed:', err);
+  }
+  try {
+    const symbols = await fetchFundSymbols();
+    if (symbols.size === 0) return symbols;
+    if (redis) {
+      await redis
+        .set(FUND_CACHE_KEY, JSON.stringify({ symbols: [...symbols], builtAt: new Date().toISOString() }), { EX: FUND_CACHE_TTL_S })
+        .catch((err: unknown) => console.warn('[PremarketGaps] fund list cache write failed:', err));
+    }
+    console.log(`[PremarketGaps] Built fund exclusion list: ${symbols.size} tickers`);
+    return symbols;
+  } catch (err) {
+    console.warn('[PremarketGaps] fund list unavailable, relying on the market-cap type gate:', err);
+    return new Set();
+  }
 }
 
 // ── Step 2: market cap ──────────────────────────────────────────────────────
@@ -292,13 +373,14 @@ export async function runPremarketGapScan(
   const params: PremarketGapParams = { ...DEFAULT_PREMARKET_GAP_PARAMS, ...overrides };
   const { session } = getMarketSession();
 
-  const [snapshots, avgVolumeMap] = await Promise.all([
+  const [snapshots, avgVolumeMap, fundSymbols] = await Promise.all([
     fetchAllSnapshots(session),
     getAvgVolumeMap().catch(() => null),
+    getFundSymbols(),
   ]);
   const asOf = new Date().toISOString();
 
-  const ranked = rankGapCandidates(snapshots, params, avgVolumeMap);
+  const ranked = rankGapCandidates(snapshots, params, avgVolumeMap, fundSymbols);
   const [up, down] = await Promise.all([
     applyMarketCapFilter(ranked.gainers, 'gainer', params),
     applyMarketCapFilter(ranked.losers, 'loser', params),

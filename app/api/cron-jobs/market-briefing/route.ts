@@ -691,7 +691,8 @@ export async function GET(request: Request) {
     if (premarketGaps) {
       console.log(
         `[MarketBriefing] Pre-market gaps: ${premarketGaps.gainers.length} up / ${premarketGaps.losers.length} down ` +
-        `(scanned ${premarketGaps.stats.scanned}, passed filters ${premarketGaps.stats.passed}, cap-checked ${premarketGaps.stats.capChecked})`,
+        `(scanned ${premarketGaps.stats.scanned}, funds excluded ${premarketGaps.stats.skipped.fund} of ${premarketGaps.stats.fundSymbols} listed, ` +
+        `passed filters ${premarketGaps.stats.passed}, cap-checked ${premarketGaps.stats.capChecked})`,
       );
     }
 

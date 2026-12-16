@@ -70,8 +70,16 @@ describe('rankGapCandidates', () => {
     expect(r.losers.map((l) => l.symbol)).toEqual(['DNA']);
     expect(r.stats.scanned).toBe(snaps.length);
     expect(r.stats.passed).toBe(3);
-    expect(r.stats.skipped).toEqual({ symbol: 2, price: 1, noAvgVolume: 1, avgVolume: 1, volume: 1, dollarVolume: 0, gap: 1 });
+    expect(r.stats.skipped).toEqual({ symbol: 2, fund: 0, price: 1, noAvgVolume: 1, avgVolume: 1, volume: 1, dollarVolume: 0, gap: 1 });
     expect(r.stats.avgVolumeSource).toBe('avg_vol:map');
+    expect(r.stats.fundSymbols).toBe(0);
+  });
+
+  it('drops anything on the fund exclusion list before ranking', () => {
+    const r = rankGapCandidates(snaps, P, avg, new Set(['UPA', 'SOXL']));
+    expect(r.gainers.map((g) => g.symbol)).toEqual(['UPB']);
+    expect(r.stats.skipped.fund).toBe(1);
+    expect(r.stats.fundSymbols).toBe(2);
   });
 
   it('fills in derived fields', () => {
