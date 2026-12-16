@@ -111,7 +111,7 @@ const SENTIMENT_CONFIG: Record<string, { color: string; bg: string; border: stri
   mixed:   { color: P.warning,       bg: P.warningDim,               border: `${P.warning}40`,       icon: '◆', label: 'Mixed' },
 };
 
-const SECTION_ICONS = { snapshot: '📊', gaps: '🔍', movers: '⚡', news: '📰', events: '📅', crypto: '₿' };
+const SECTION_ICONS = { snapshot: '📊', gaps: '🔍', stocks: '🏢', movers: '⚡', news: '📰', events: '📅', crypto: '₿' };
 
 // Yahoo "=F" continuous front-month → TradingView "1!" continuous contract.
 const FUTURES_TV_MAP: Record<string, string> = {
@@ -404,13 +404,13 @@ export function MarketBriefingEmail({ date, indices, stocks, crypto, futures, cr
       </Section>
 
       {/* Market Snapshot — futures lead so overnight risk-on/off context
-          sits at the top before the cash session prices. */}
+          sits at the top before the cash session prices. Individual stocks
+          and crypto are less actionable for traders, so they sit below the
+          gap list. */}
       <Section style={card}>
         <SectionHeader icon={SECTION_ICONS.snapshot} title="Market Snapshot" />
         <TickerGroup items={futuresList} label="Futures" icon="⏱️" />
         <TickerGroup items={indices} label="Indices" icon="📈" />
-        <TickerGroup items={stocks} label="Stocks" icon="🏢" />
-        <TickerGroup items={crypto} label="Crypto" icon="₿" />
       </Section>
 
       {/* Pre-Market Gaps */}
@@ -424,6 +424,15 @@ export function MarketBriefingEmail({ date, indices, stocks, crypto, futures, cr
           )}
           <TickerCopyBox stocks={gapData.gainers} label="Gapping Up" color={P.positive} icon="🟢" />
           <TickerCopyBox stocks={gapData.losers} label="Gapping Down" color={P.negative} icon="🔴" />
+        </Section>
+      )}
+
+      {/* Key Stocks & Crypto — reference prices, below the actionable lists */}
+      {(stocks.length > 0 || crypto.length > 0) && (
+        <Section style={card}>
+          <SectionHeader icon={SECTION_ICONS.stocks} title="Stocks & Crypto" />
+          <TickerGroup items={stocks} label="Stocks" icon="🏢" />
+          <TickerGroup items={crypto} label="Crypto" icon="₿" />
         </Section>
       )}
 
