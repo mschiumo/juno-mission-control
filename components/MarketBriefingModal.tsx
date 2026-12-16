@@ -46,8 +46,6 @@ interface PremarketGapStock {
   symbol: string;
   price: number;
   gapPercent: number;
-  premarketVolume: number;
-  relativeVolume: number;
 }
 
 interface PremarketGaps {
@@ -96,13 +94,6 @@ function normalizeNewsHighlight(item: NewsHighlight | string): NewsHighlight {
   return typeof item === 'string' ? { headline: item, url: '' } : item;
 }
 
-function formatVolume(n: number): string {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
-  if (n >= 1e3) return `${(n / 1e3).toFixed(0)}K`;
-  return `${Math.round(n)}`;
-}
-
 /**
  * One side of the pre-market gap list with a copy button that puts the
  * tickers on the clipboard space-separated — the format the Trade
@@ -147,9 +138,6 @@ function GapColumn({ label, stocks, up }: { label: string; stocks: PremarketGapS
             <span className="font-mono font-bold text-[#e6edf3]">{s.symbol}</span>
             <span className="text-[#8b949e] tabular-nums">${s.price.toFixed(2)}</span>
             <span className={`font-semibold tabular-nums ${color}`}>{s.gapPercent >= 0 ? '+' : ''}{s.gapPercent.toFixed(1)}%</span>
-            <span className="col-span-3 text-[10px] text-[#484f58] -mt-0.5">
-              {formatVolume(s.premarketVolume)} vol · {Math.round(s.relativeVolume * 100)}% of avg day
-            </span>
           </a>
         ))}
       </div>

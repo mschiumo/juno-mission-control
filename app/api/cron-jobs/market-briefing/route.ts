@@ -724,13 +724,11 @@ export async function GET(request: Request) {
 
     // Gap list for the email: the fresh whole-market scan, else the cached
     // 6:30 gap-scanner run as a fallback.
-    type EmailGap = { symbol: string; gapPercent: number; price?: number; premarketVolume?: number; relativeVolume?: number };
+    type EmailGap = { symbol: string; gapPercent: number; price?: number };
     let gapData: { gainers: EmailGap[]; losers: EmailGap[] } | undefined;
     let gapMeta: { asOf: string; session: string; delayedMinutes: number; filters: string } | undefined;
     if (premarketGaps && (premarketGaps.gainers.length > 0 || premarketGaps.losers.length > 0)) {
-      const pick = (g: PremarketGapResult['gainers'][number]): EmailGap => ({
-        symbol: g.symbol, gapPercent: g.gapPercent, price: g.price, premarketVolume: g.premarketVolume, relativeVolume: g.relativeVolume,
-      });
+      const pick = (g: PremarketGapResult['gainers'][number]): EmailGap => ({ symbol: g.symbol, gapPercent: g.gapPercent, price: g.price });
       gapData = { gainers: premarketGaps.gainers.map(pick), losers: premarketGaps.losers.map(pick) };
       gapMeta = {
         asOf: new Date(premarketGaps.asOf).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) + ' ET',

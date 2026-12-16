@@ -54,12 +54,16 @@ export interface PremarketGapParams {
   capLookupBudgetPerSide: number;
 }
 
-/** Owner-chosen thresholds (Dec 2026). */
+/**
+ * Owner-chosen thresholds (Dec 2026). The volume floors are deliberately low:
+ * at 8:30 ET (8:15 data) most names have traded a small fraction of what they
+ * will by the open, and the 90-day average is the real liquidity gate.
+ */
 export const DEFAULT_PREMARKET_GAP_PARAMS: PremarketGapParams = {
   minGapPercent: 5,
-  minPremarketVolume: 100_000,
-  minPremarketDollarVolume: 1_000_000,
-  minAvgDailyVolume: 2_000_000,
+  minPremarketVolume: 25_000,
+  minPremarketDollarVolume: 250_000,
+  minAvgDailyVolume: 1_000_000,
   minPrice: 5,
   maxPrice: 500,
   minMarketCap: 50_000_000,

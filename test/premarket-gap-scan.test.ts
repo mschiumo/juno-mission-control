@@ -56,7 +56,7 @@ describe('rankGapCandidates', () => {
     premarketSnap('UPB', { prevClose: 50, minClose: 53, av: 150_000 }),           // +6%
     premarketSnap('DNA', { prevClose: 40, minClose: 36, av: 400_000 }),           // -10%
     premarketSnap('THIN', { prevClose: 10, minClose: 12, av: 500_000 }),          // avg vol too low
-    premarketSnap('SMALL', { prevClose: 10, minClose: 12, av: 50_000 }),          // pre-market vol too low
+    premarketSnap('SMALL', { prevClose: 10, minClose: 12, av: 10_000 }),          // pre-market vol too low
     premarketSnap('FLAT', { prevClose: 100, minClose: 102, av: 1_000_000 }),      // gap too small
     premarketSnap('PRICY', { prevClose: 600, minClose: 660, av: 200_000 }),       // above max price
     premarketSnap('SPY', { prevClose: 500, minClose: 560, av: 9_000_000 }),       // ETF
@@ -88,7 +88,7 @@ describe('rankGapCandidates', () => {
   });
 
   it('enforces the dollar-volume floor separately from the share floor', () => {
-    const cheap = premarketSnap('CHEAP', { prevClose: 5, minClose: 5.5, av: 150_000 }); // $825k
+    const cheap = premarketSnap('CHEAP', { prevClose: 5, minClose: 5.5, av: 40_000 }); // $220k
     const r = rankGapCandidates([cheap], P, { CHEAP: 3_000_000 });
     expect(r.gainers).toHaveLength(0);
     expect(r.stats.skipped.dollarVolume).toBe(1);
@@ -162,7 +162,7 @@ describe('formatting', () => {
 
   it('describeGapParams summarises the owner thresholds', () => {
     expect(describeGapParams(P)).toBe(
-      'gap ≥ 5% · pre-market vol ≥ 100K · $ vol ≥ $1.0M · 90-day avg vol ≥ 2.0M · $5–$500 · cap ≥ $50.0M',
+      'gap ≥ 5% · pre-market vol ≥ 25K · $ vol ≥ $250K · 90-day avg vol ≥ 1.0M · $5–$500 · cap ≥ $50.0M',
     );
   });
 });
