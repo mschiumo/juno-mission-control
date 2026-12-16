@@ -46,6 +46,14 @@ interface PremarketGapStock {
   symbol: string;
   price: number;
   gapPercent: number;
+  freeFloat?: number;
+}
+
+function formatShares(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(0)}K`;
+  return `${Math.round(n)}`;
 }
 
 interface PremarketGaps {
@@ -126,6 +134,9 @@ function GapColumn({ label, stocks, up }: { label: string; stocks: PremarketGapS
           {copied ? 'Copied' : 'Copy tickers'}
         </button>
       </div>
+      <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-3 px-1 text-[9px] uppercase tracking-wider text-[#484f58] mb-1">
+        <span>Ticker</span><span className="text-right">Price</span><span className="text-right">Gap</span><span className="text-right">Float</span>
+      </div>
       <div className="space-y-1">
         {stocks.map((s) => (
           <a
@@ -133,11 +144,12 @@ function GapColumn({ label, stocks, up }: { label: string; stocks: PremarketGapS
             href={getTickerUrl(s.symbol)}
             target="_blank"
             rel="noopener noreferrer"
-            className="grid grid-cols-[1fr_auto_auto] items-center gap-2 text-xs hover:bg-[#161b22] rounded px-1 py-0.5"
+            className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-3 text-xs hover:bg-[#161b22] rounded px-1 py-0.5"
           >
             <span className="font-mono font-bold text-[#e6edf3]">{s.symbol}</span>
-            <span className="text-[#8b949e] tabular-nums">${s.price.toFixed(2)}</span>
-            <span className={`font-semibold tabular-nums ${color}`}>{s.gapPercent >= 0 ? '+' : ''}{s.gapPercent.toFixed(1)}%</span>
+            <span className="text-[#8b949e] tabular-nums text-right">${s.price.toFixed(2)}</span>
+            <span className={`font-semibold tabular-nums text-right ${color}`}>{s.gapPercent >= 0 ? '+' : ''}{s.gapPercent.toFixed(1)}%</span>
+            <span className="text-[#8b949e] tabular-nums text-right">{s.freeFloat ? formatShares(s.freeFloat) : '—'}</span>
           </a>
         ))}
       </div>

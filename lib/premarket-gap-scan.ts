@@ -22,6 +22,8 @@
  *   2. market-cap filter via one reference lookup per finalist (the snapshot
  *      carries no market cap), bounded so a bad morning can't fan out
  *   3. top N per side
+ *   4. free float for the finalists, one batched call (informational only —
+ *      a missing float never removes a name)
  */
 
 import {
@@ -108,6 +110,18 @@ export interface GapCandidate {
 export interface PremarketGapStock extends GapCandidate {
   marketCap: number;
   status: 'gainer' | 'loser';
+  /** Shares freely tradable (Massive free-float, excludes insiders / 5%+ holders). Absent when unreported. */
+  freeFloat?: number;
+  /** freeFloat as a percent of shares outstanding. */
+  freeFloatPercent?: number;
+  /** Date the float figure is effective (YYYY-MM-DD). */
+  floatAsOf?: string;
+}
+
+export interface FreeFloat {
+  freeFloat: number;
+  freeFloatPercent?: number;
+  effectiveDate?: string;
 }
 
 export interface RankStats {
@@ -365,6 +379,49 @@ export async function applyMarketCapFilter(
   return { kept, checked: pool.length, failed, dropped };
 }
 
+// ── Step 4: free float ──────────────────────────────────────────────────────
+
+const FLOAT_BATCH = 20;
+
+/**
+ * Latest free float for each symbol from Massive's float endpoint, batched
+ * with `ticker.any_of`. Symbols with no record are simply absent. Throws on
+ * a failed batch; the caller treats that as "no float this run".
+ */
+export async function fetchFreeFloat(symbols: string[]): Promise<Map<string, FreeFloat>> {
+  const out = new Map<string, FreeFloat>();
+  if (!POLYGON_API_KEY || symbols.length === 0) return out;
+  for (let i = 0; i < symbols.length; i += FLOAT_BATCH) {
+    const batch = symbols.slice(i, i + FLOAT_BATCH);
+    const res = await fetch(
+      `https://api.polygon.io/stocks/vX/float?ticker.any_of=${encodeURIComponent(batch.join(','))}&limit=${batch.length * 2}&apiKey=${POLYGON_API_KEY}`,
+      { cache: 'no-store', signal: AbortSignal.timeout(DETAILS_TIMEOUT_MS) },
+    );
+    if (!res.ok) throw new Error(`free float batch: ${res.status}`);
+    const body = (await res.json()) as {
+      results?: { ticker?: string; free_float?: number; free_float_percent?: number; effective_date?: string }[];
+    };
+    for (const r of body.results ?? []) {
+      if (!r.ticker || typeof r.free_float !== 'number') continue;
+      const sym = r.ticker.toUpperCase();
+      // Results are newest-first per ticker; keep the first one seen.
+      if (out.has(sym)) continue;
+      out.set(sym, { freeFloat: r.free_float, freeFloatPercent: r.free_float_percent, effectiveDate: r.effective_date });
+    }
+  }
+  return out;
+}
+
+/** Pure: copy float figures onto the finalists; names without a record are left untouched. */
+export function attachFreeFloat(stocks: PremarketGapStock[], floats: ReadonlyMap<string, FreeFloat>): PremarketGapStock[] {
+  return stocks.map((s) => {
+    const f = floats.get(s.symbol);
+    return f
+      ? { ...s, freeFloat: f.freeFloat, freeFloatPercent: f.freeFloatPercent, floatAsOf: f.effectiveDate }
+      : s;
+  });
+}
+
 // ── Orchestration ───────────────────────────────────────────────────────────
 
 export async function runPremarketGapScan(
@@ -386,9 +443,15 @@ export async function runPremarketGapScan(
     applyMarketCapFilter(ranked.losers, 'loser', params),
   ]);
 
+  // Float is informational: a failed lookup leaves the list intact.
+  const floats = await fetchFreeFloat([...up.kept, ...down.kept].map((s) => s.symbol)).catch((err) => {
+    console.warn('[PremarketGaps] free float unavailable this run:', err);
+    return new Map<string, FreeFloat>();
+  });
+
   return {
-    gainers: up.kept,
-    losers: down.kept,
+    gainers: attachFreeFloat(up.kept, floats),
+    losers: attachFreeFloat(down.kept, floats),
     asOf,
     marketSession: session,
     delayedMinutes: 15,

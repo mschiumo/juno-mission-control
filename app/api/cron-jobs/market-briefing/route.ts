@@ -493,9 +493,10 @@ async function generateAIBriefing(
       : []),
   ].join('\n');
 
-  const fmtGap = (g: { symbol: string; price: number; gapPercent: number; premarketVolume: number; relativeVolume: number }) =>
+  const fmtGap = (g: { symbol: string; price: number; gapPercent: number; premarketVolume: number; relativeVolume: number; freeFloat?: number }) =>
     `${g.symbol}: $${g.price.toFixed(2)} ${g.gapPercent >= 0 ? '+' : ''}${g.gapPercent.toFixed(1)}% vs prior close, ` +
-    `${formatCompactNumber(g.premarketVolume)} shares so far (${Math.round(g.relativeVolume * 100)}% of a normal day)`;
+    `${formatCompactNumber(g.premarketVolume)} shares so far (${Math.round(g.relativeVolume * 100)}% of a normal day)` +
+    (g.freeFloat ? `, float ${formatCompactNumber(g.freeFloat)} shares` : '');
   const gapContext = premarketGaps && (premarketGaps.gainers.length > 0 || premarketGaps.losers.length > 0)
     ? [
         `## Pre-Market Gaps (liquid names, ${premarketGaps.delayedMinutes}-min delayed, filters: ${describeGapParams(premarketGaps.params)})`,
@@ -716,11 +717,11 @@ export async function GET(request: Request) {
 
     // Gap list for the email: the fresh whole-market scan, else the cached
     // 6:30 gap-scanner run as a fallback.
-    type EmailGap = { symbol: string; gapPercent: number; price?: number };
+    type EmailGap = { symbol: string; gapPercent: number; price?: number; freeFloat?: number };
     let gapData: { gainers: EmailGap[]; losers: EmailGap[] } | undefined;
     let gapMeta: { asOf: string; session: string; delayedMinutes: number; filters: string } | undefined;
     if (premarketGaps && (premarketGaps.gainers.length > 0 || premarketGaps.losers.length > 0)) {
-      const pick = (g: PremarketGapResult['gainers'][number]): EmailGap => ({ symbol: g.symbol, gapPercent: g.gapPercent, price: g.price });
+      const pick = (g: PremarketGapResult['gainers'][number]): EmailGap => ({ symbol: g.symbol, gapPercent: g.gapPercent, price: g.price, freeFloat: g.freeFloat });
       gapData = { gainers: premarketGaps.gainers.map(pick), losers: premarketGaps.losers.map(pick) };
       gapMeta = {
         asOf: new Date(premarketGaps.asOf).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) + ' ET',

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_PREMARKET_GAP_PARAMS,
   applyMarketCapFilter,
+  attachFreeFloat,
   capDropReason,
   describeGapParams,
   passesCapFilter,
@@ -166,6 +167,19 @@ describe('market-cap filter', () => {
     expect(r.kept.map((k) => k.symbol)).toEqual(['OK']);
     expect(r.failed).toBe(1);
     expect(r.dropped).toEqual({ type: 0, cap: 0, missing: 1, inactive: 0 });
+  });
+});
+
+describe('attachFreeFloat', () => {
+  it('copies float figures onto matching finalists and leaves the rest untouched', () => {
+    const base = { price: 10, previousClose: 9, gapPercent: 11, premarketVolume: 1, premarketDollarVolume: 1, avgDailyVolume: 1, relativeVolume: 1, marketCap: 1e9, status: 'gainer' as const };
+    const out = attachFreeFloat(
+      [{ ...base, symbol: 'XENE' }, { ...base, symbol: 'NOFL' }],
+      new Map([['XENE', { freeFloat: 96_539_883, freeFloatPercent: 99.9, effectiveDate: '2026-11-16' }]]),
+    );
+    expect(out[0]).toMatchObject({ symbol: 'XENE', freeFloat: 96_539_883, freeFloatPercent: 99.9, floatAsOf: '2026-11-16' });
+    expect(out[1].freeFloat).toBeUndefined();
+    expect(out).toHaveLength(2);
   });
 });
 

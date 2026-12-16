@@ -22,6 +22,15 @@ interface GapStock {
   gapPercent: number;
   /** Latest pre-market price (present for the whole-market scan). */
   price?: number;
+  /** Free float in shares (Massive); absent when unreported. */
+  freeFloat?: number;
+}
+
+function formatShares(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(0)}K`;
+  return `${Math.round(n)}`;
 }
 
 /** Provenance line for the gap list: when it was read, which session, how delayed, which filters. */
@@ -204,16 +213,25 @@ function TickerCopyBox({ stocks, label, color, icon }: {
       <Text style={tickerBoxHint}>
         Select the line above and paste it into Trade Management → Watchlist → Bulk Import.
       </Text>
+      <Row style={gapHeaderRow}>
+        <Column style={{ width: '31%' }}><Text style={gapHeaderCell}>Ticker</Text></Column>
+        <Column style={{ width: '23%', textAlign: 'right' as const }}><Text style={gapHeaderCell}>Price</Text></Column>
+        <Column style={{ width: '23%', textAlign: 'right' as const }}><Text style={gapHeaderCell}>Gap</Text></Column>
+        <Column style={{ width: '23%', textAlign: 'right' as const, paddingRight: '4px' }}><Text style={gapHeaderCell}>Float</Text></Column>
+      </Row>
       {top10.map(s => (
         <Row key={s.symbol} style={gapRow}>
-          <Column style={{ width: '40%', verticalAlign: 'middle' as const }}>
+          <Column style={{ width: '31%', verticalAlign: 'middle' as const }}>
             <Link href={getTickerUrl(s.symbol)} style={{ ...gapSymbol, color }}>{s.symbol}</Link>
           </Column>
-          <Column style={{ width: '30%', textAlign: 'right' as const, verticalAlign: 'middle' as const }}>
+          <Column style={{ width: '23%', textAlign: 'right' as const, verticalAlign: 'middle' as const }}>
             <Text style={gapCell}>{s.price !== undefined ? `$${s.price.toFixed(2)}` : '—'}</Text>
           </Column>
-          <Column style={{ width: '30%', textAlign: 'right' as const, verticalAlign: 'middle' as const, paddingRight: '4px' }}>
+          <Column style={{ width: '23%', textAlign: 'right' as const, verticalAlign: 'middle' as const }}>
             <Text style={{ ...gapCell, color, fontWeight: 700 }}>{s.gapPercent >= 0 ? '+' : ''}{s.gapPercent.toFixed(1)}%</Text>
+          </Column>
+          <Column style={{ width: '23%', textAlign: 'right' as const, verticalAlign: 'middle' as const, paddingRight: '4px' }}>
+            <Text style={gapCell}>{s.freeFloat ? formatShares(s.freeFloat) : '—'}</Text>
           </Column>
         </Row>
       ))}
@@ -684,6 +702,19 @@ const gapMetaText: React.CSSProperties = {
 const gapRow: React.CSSProperties = {
   padding: '5px 0',
   borderBottom: `1px solid ${P.borderSubtle}`,
+};
+
+const gapHeaderRow: React.CSSProperties = {
+  padding: '8px 0 2px',
+};
+
+const gapHeaderCell: React.CSSProperties = {
+  color: P.textTertiary,
+  fontSize: '9px',
+  fontWeight: 700,
+  textTransform: 'uppercase' as const,
+  letterSpacing: '0.08em',
+  margin: 0,
 };
 
 const gapSymbol: React.CSSProperties = {
