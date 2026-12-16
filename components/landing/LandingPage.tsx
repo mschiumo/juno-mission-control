@@ -1084,7 +1084,7 @@ export default function LandingPage() {
               </p>
               <div className="space-y-3">
                 {[
-                  'Morning briefing emailed at 8:00 AM ET',
+                  'Morning briefing emailed at 8:30 AM ET',
                   'Indices, movers, events & AI market sentiment',
                   'News tagged bullish / bearish across 6 categories',
                   'High-priority digest with downloadable PDF',

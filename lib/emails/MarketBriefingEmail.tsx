@@ -20,6 +20,25 @@ interface MarketItem {
 interface GapStock {
   symbol: string;
   gapPercent: number;
+  /** Latest pre-market price (present for the whole-market scan). */
+  price?: number;
+  /** Free float in shares (Massive); absent when unreported. */
+  freeFloat?: number;
+}
+
+function formatShares(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(0)}K`;
+  return `${Math.round(n)}`;
+}
+
+/** Provenance line for the gap list: when it was read, which session, how delayed, which filters. */
+interface GapMeta {
+  asOf: string;
+  session: string;
+  delayedMinutes: number;
+  filters: string;
 }
 
 interface CryptoMover {
@@ -30,22 +49,10 @@ interface CryptoMover {
   marketCapUsd: number;
 }
 
-interface MemecoinMover {
-  symbol: string;
-  name: string;
-  chain: string;
-  priceUsd: number;
-  changePct24h: number;
-  volumeH24Usd: number;
-  liquidityUsd: number;
-  url: string;
-}
-
 interface CryptoBriefData {
   gainers: CryptoMover[];
   losers: CryptoMover[];
   trending: string[];
-  memecoins: MemecoinMover[];
   globalLine: string | null;
 }
 
@@ -72,6 +79,7 @@ interface BriefingEmailProps {
     gainers: GapStock[];
     losers: GapStock[];
   };
+  gapMeta?: GapMeta;
 }
 
 /* ------------------------------------------------------------------ */
@@ -103,7 +111,7 @@ const SENTIMENT_CONFIG: Record<string, { color: string; bg: string; border: stri
   mixed:   { color: P.warning,       bg: P.warningDim,               border: `${P.warning}40`,       icon: '◆', label: 'Mixed' },
 };
 
-const SECTION_ICONS = { snapshot: '📊', gaps: '🔍', movers: '⚡', news: '📰', events: '📅', crypto: '₿' };
+const SECTION_ICONS = { snapshot: '📊', gaps: '🔍', stocks: '🏢', movers: '⚡', news: '📰', events: '📅', crypto: '₿' };
 
 // Yahoo "=F" continuous front-month → TradingView "1!" continuous contract.
 const FUTURES_TV_MAP: Record<string, string> = {
@@ -190,18 +198,43 @@ function TickerCopyBox({ stocks, label, color, icon }: {
 }) {
   if (stocks.length === 0) return null;
   const top10 = stocks.slice(0, 10);
+  // Space-separated: the exact shape Trade Management → Watchlist → Bulk Import
+  // accepts, so the line can be selected, copied and pasted as-is.
+  const line = top10.map(s => s.symbol).join(' ');
   return (
     <Section style={{ padding: '8px 0' }}>
       <Text style={{ ...gapListLabel, color }}>
         <span style={{ marginRight: '6px' }}>{icon}</span>{label}
+        <span style={{ color: P.textTertiary, fontWeight: 500, marginLeft: '6px' }}>{top10.length}</span>
       </Text>
       <div style={tickerBox}>
-        <Text style={tickerBoxText}>{top10.map(s => s.symbol).join(', ')}</Text>
+        <Text style={tickerBoxText}>{line}</Text>
       </div>
-      <Text style={tickerBoxHint}>Select and copy tickers to your watchlist</Text>
-      <Text style={gapDetails}>
-        {top10.map(s => `${s.symbol} (${s.gapPercent >= 0 ? '+' : ''}${s.gapPercent.toFixed(1)}%)`).join('  ·  ')}
+      <Text style={tickerBoxHint}>
+        Select the line above and paste it into Trade Management → Watchlist → Bulk Import.
       </Text>
+      <Row style={gapHeaderRow}>
+        <Column style={{ width: '31%' }}><Text style={gapHeaderCell}>Ticker</Text></Column>
+        <Column style={{ width: '23%', textAlign: 'right' as const }}><Text style={gapHeaderCell}>Price</Text></Column>
+        <Column style={{ width: '23%', textAlign: 'right' as const }}><Text style={gapHeaderCell}>Gap</Text></Column>
+        <Column style={{ width: '23%', textAlign: 'right' as const, paddingRight: '4px' }}><Text style={gapHeaderCell}>Float</Text></Column>
+      </Row>
+      {top10.map(s => (
+        <Row key={s.symbol} style={gapRow}>
+          <Column style={{ width: '31%', verticalAlign: 'middle' as const }}>
+            <Link href={getTickerUrl(s.symbol)} style={{ ...gapSymbol, color }}>{s.symbol}</Link>
+          </Column>
+          <Column style={{ width: '23%', textAlign: 'right' as const, verticalAlign: 'middle' as const }}>
+            <Text style={gapCell}>{s.price !== undefined ? `$${s.price.toFixed(2)}` : '—'}</Text>
+          </Column>
+          <Column style={{ width: '23%', textAlign: 'right' as const, verticalAlign: 'middle' as const }}>
+            <Text style={{ ...gapCell, color, fontWeight: 700 }}>{s.gapPercent >= 0 ? '+' : ''}{s.gapPercent.toFixed(1)}%</Text>
+          </Column>
+          <Column style={{ width: '23%', textAlign: 'right' as const, verticalAlign: 'middle' as const, paddingRight: '4px' }}>
+            <Text style={gapCell}>{s.freeFloat ? formatShares(s.freeFloat) : '—'}</Text>
+          </Column>
+        </Row>
+      ))}
     </Section>
   );
 }
@@ -268,29 +301,10 @@ function CryptoWatchSection({ cryptoBrief, cryptoWatch }: {
         </>
       )}
 
-      {cryptoBrief && cryptoBrief.memecoins.length > 0 && (
-        <>
-          <TickerGroupLabel label="Memecoin Movers (Solana DEX)" icon="🐸" />
-          <Text style={memecoinLine}>
-            {cryptoBrief.memecoins.map((m, i) => (
-              <React.Fragment key={m.symbol}>
-                {i > 0 && '  ·  '}
-                {m.url
-                  ? <Link href={m.url} style={{ color: P.info, textDecoration: 'none' }}>{m.symbol}</Link>
-                  : m.symbol}
-                <span style={{ color: m.changePct24h >= 0 ? P.positive : P.negative }}>
-                  {' '}{m.changePct24h >= 0 ? '+' : ''}{m.changePct24h.toFixed(0)}%
-                </span>
-              </React.Fragment>
-            ))}
-          </Text>
-        </>
-      )}
-
       {cryptoBrief && cryptoBrief.trending.length > 0 && (
         <>
           <TickerGroupLabel label="Trending Searches" icon="🔥" />
-          <Text style={memecoinLine}>{cryptoBrief.trending.join('  ·  ')}</Text>
+          <Text style={inlineListLine}>{cryptoBrief.trending.join('  ·  ')}</Text>
         </>
       )}
 
@@ -328,7 +342,7 @@ function SectionHeader({ icon, title }: { icon: string; title: string }) {
 /*  Main component                                                     */
 /* ------------------------------------------------------------------ */
 
-export function MarketBriefingEmail({ date, indices, stocks, crypto, futures, cryptoBrief, quote, aiSummary, gapData }: BriefingEmailProps) {
+export function MarketBriefingEmail({ date, indices, stocks, crypto, futures, cryptoBrief, quote, aiSummary, gapData, gapMeta }: BriefingEmailProps) {
   const sentiment = SENTIMENT_CONFIG[aiSummary.sentiment] || SENTIMENT_CONFIG.neutral;
   const futuresList = futures ?? [];
   const allItems = [...futuresList, ...indices, ...stocks, ...crypto];
@@ -390,21 +404,35 @@ export function MarketBriefingEmail({ date, indices, stocks, crypto, futures, cr
       </Section>
 
       {/* Market Snapshot — futures lead so overnight risk-on/off context
-          sits at the top before the cash session prices. */}
+          sits at the top before the cash session prices. Individual stocks
+          and crypto are less actionable for traders, so they sit below the
+          gap list. */}
       <Section style={card}>
         <SectionHeader icon={SECTION_ICONS.snapshot} title="Market Snapshot" />
         <TickerGroup items={futuresList} label="Futures" icon="⏱️" />
         <TickerGroup items={indices} label="Indices" icon="📈" />
-        <TickerGroup items={stocks} label="Stocks" icon="🏢" />
-        <TickerGroup items={crypto} label="Crypto" icon="₿" />
       </Section>
 
       {/* Pre-Market Gaps */}
       {gapData && (gapData.gainers.length > 0 || gapData.losers.length > 0) && (
         <Section style={card}>
           <SectionHeader icon={SECTION_ICONS.gaps} title="Pre-Market Gaps" />
+          {gapMeta && (
+            <Text style={gapMetaText}>
+              {gapMeta.session === 'pre-market' ? 'Pre-market' : 'Session'} prices as of {gapMeta.asOf} ({gapMeta.delayedMinutes}-min delayed) · {gapMeta.filters}
+            </Text>
+          )}
           <TickerCopyBox stocks={gapData.gainers} label="Gapping Up" color={P.positive} icon="🟢" />
           <TickerCopyBox stocks={gapData.losers} label="Gapping Down" color={P.negative} icon="🔴" />
+        </Section>
+      )}
+
+      {/* Key Stocks & Crypto — reference prices, below the actionable lists */}
+      {(stocks.length > 0 || crypto.length > 0) && (
+        <Section style={card}>
+          <SectionHeader icon={SECTION_ICONS.stocks} title="Stocks & Crypto" />
+          <TickerGroup items={stocks} label="Stocks" icon="🏢" />
+          <TickerGroup items={crypto} label="Crypto" icon="₿" />
         </Section>
       )}
 
@@ -417,22 +445,18 @@ export function MarketBriefingEmail({ date, indices, stocks, crypto, futures, cr
             return (
               <Section key={i} style={moverRow}>
                 <Row>
-                  <Column style={{ width: '65%', verticalAlign: 'top' as const }}>
-                    <Row>
-                      <Column style={{ width: 'auto' }}>
-                        <Link href={getTickerUrl(mover.symbol)} style={moverLink}>{mover.symbol}</Link>
-                      </Column>
-                      <Column style={{ width: 'auto', paddingLeft: '10px' }}>
-                        <Text style={{
-                          ...moverMoveBadge,
-                          backgroundColor: isDown ? P.negativeDim : P.positiveDim,
-                          color: isDown ? P.negative : P.positive,
-                          border: `1px solid ${isDown ? P.negative : P.positive}30`,
-                        }}>
-                          {mover.move}
-                        </Text>
-                      </Column>
-                    </Row>
+                  <Column style={{ width: '100%', verticalAlign: 'top' as const }}>
+                    <Text style={moverHeadline}>
+                      <Link href={getTickerUrl(mover.symbol)} style={moverLink}>{mover.symbol}</Link>
+                      <span style={{
+                        ...moverMoveBadge,
+                        backgroundColor: isDown ? P.negativeDim : P.positiveDim,
+                        color: isDown ? P.negative : P.positive,
+                        border: `1px solid ${isDown ? P.negative : P.positive}30`,
+                      }}>
+                        {mover.move}
+                      </span>
+                    </Text>
                     <Text style={moverReason}>{mover.reason}</Text>
                   </Column>
                 </Row>
@@ -442,7 +466,7 @@ export function MarketBriefingEmail({ date, indices, stocks, crypto, futures, cr
         </Section>
       )}
 
-      {/* Crypto Watch — big movers, memecoins, trending, CLARITY Act */}
+      {/* Crypto Watch — big movers, trending, CLARITY Act */}
       <CryptoWatchSection cryptoBrief={cryptoBrief} cryptoWatch={aiSummary.cryptoWatch} />
 
       {/* News */}
@@ -677,11 +701,43 @@ const tickerBoxHint: React.CSSProperties = {
   fontStyle: 'italic' as const,
 };
 
-const gapDetails: React.CSSProperties = {
+const gapMetaText: React.CSSProperties = {
+  color: P.textTertiary,
+  fontSize: '10px',
+  lineHeight: '15px',
+  margin: '-4px 0 6px',
+};
+
+const gapRow: React.CSSProperties = {
+  padding: '5px 0',
+  borderBottom: `1px solid ${P.borderSubtle}`,
+};
+
+const gapHeaderRow: React.CSSProperties = {
+  padding: '8px 0 2px',
+};
+
+const gapHeaderCell: React.CSSProperties = {
+  color: P.textTertiary,
+  fontSize: '9px',
+  fontWeight: 700,
+  textTransform: 'uppercase' as const,
+  letterSpacing: '0.08em',
+  margin: 0,
+};
+
+const gapSymbol: React.CSSProperties = {
+  fontSize: '12px',
+  fontWeight: 700,
+  fontFamily: 'monospace, Courier New, monospace',
+  textDecoration: 'none',
+};
+
+const gapCell: React.CSSProperties = {
   color: P.textSecondary,
   fontSize: '11px',
-  lineHeight: '18px',
-  margin: '6px 0 0',
+  lineHeight: '16px',
+  margin: 0,
 };
 
 const moverRow: React.CSSProperties = {
@@ -694,6 +750,12 @@ const moverLink: React.CSSProperties = {
   fontSize: '15px',
   fontWeight: 700,
   textDecoration: 'none',
+  verticalAlign: 'middle' as const,
+};
+
+const moverHeadline: React.CSSProperties = {
+  margin: 0,
+  lineHeight: '22px',
 };
 
 const moverMoveBadge: React.CSSProperties = {
@@ -702,7 +764,10 @@ const moverMoveBadge: React.CSSProperties = {
   fontWeight: 700,
   padding: '2px 9px',
   borderRadius: '5px',
-  margin: 0,
+  margin: '0 0 0 10px',
+  minWidth: '44px',
+  textAlign: 'center' as const,
+  verticalAlign: 'middle' as const,
 };
 
 const moverReason: React.CSSProperties = {
@@ -753,7 +818,7 @@ const cryptoGlobalLine: React.CSSProperties = {
   margin: '8px 0 0',
 };
 
-const memecoinLine: React.CSSProperties = {
+const inlineListLine: React.CSSProperties = {
   color: P.textPrimary,
   fontSize: '12px',
   lineHeight: '20px',

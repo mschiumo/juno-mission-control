@@ -14,6 +14,9 @@ import {
   Bitcoin,
   ExternalLink,
   Quote,
+  Search,
+  Copy,
+  Check,
 } from 'lucide-react';
 import EmailCTA from './EmailCTA';
 
@@ -39,6 +42,28 @@ interface AiSummary {
   sentiment: 'bullish' | 'bearish' | 'neutral' | 'mixed';
 }
 
+interface PremarketGapStock {
+  symbol: string;
+  price: number;
+  gapPercent: number;
+  freeFloat?: number;
+}
+
+function formatShares(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(0)}K`;
+  return `${Math.round(n)}`;
+}
+
+interface PremarketGaps {
+  gainers: PremarketGapStock[];
+  losers: PremarketGapStock[];
+  asOf: string;
+  marketSession: string;
+  delayedMinutes: number;
+}
+
 interface BriefingData {
   date: string;
   generatedAt: string;
@@ -46,6 +71,7 @@ interface BriefingData {
   stocks: MarketItem[];
   crypto: MarketItem[];
   futures?: MarketItem[];
+  premarketGaps?: PremarketGaps;
   quote?: { quote: string; author: string };
   aiSummary: AiSummary;
 }
@@ -74,6 +100,61 @@ function getTickerUrl(symbol: string): string {
 
 function normalizeNewsHighlight(item: NewsHighlight | string): NewsHighlight {
   return typeof item === 'string' ? { headline: item, url: '' } : item;
+}
+
+/**
+ * One side of the pre-market gap list with a copy button that puts the
+ * tickers on the clipboard space-separated — the format the Trade
+ * Management watchlist's Bulk Import accepts.
+ */
+function GapColumn({ label, stocks, up }: { label: string; stocks: PremarketGapStock[]; up: boolean }) {
+  const [copied, setCopied] = useState(false);
+  const color = up ? 'text-[#3fb950]' : 'text-[#f85149]';
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(stocks.map((s) => s.symbol).join(' '));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* clipboard unavailable — nothing to do */
+    }
+  };
+  if (stocks.length === 0) return null;
+  return (
+    <div className="bg-[#0d1117] rounded-lg border border-[#21262d] p-3">
+      <div className="flex items-center justify-between mb-2">
+        <span className={`text-xs font-semibold uppercase tracking-wide ${color}`}>{label} · {stocks.length}</span>
+        <button
+          type="button"
+          onClick={copy}
+          className="flex items-center gap-1 text-[11px] text-[#8b949e] hover:text-white transition-colors"
+          aria-label={`Copy ${label.toLowerCase()} tickers`}
+        >
+          {copied ? <Check className="w-3 h-3 text-[#3fb950]" /> : <Copy className="w-3 h-3" />}
+          {copied ? 'Copied' : 'Copy tickers'}
+        </button>
+      </div>
+      <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-3 px-1 text-[9px] uppercase tracking-wider text-[#484f58] mb-1">
+        <span>Ticker</span><span className="text-right">Price</span><span className="text-right">Gap</span><span className="text-right">Float</span>
+      </div>
+      <div className="space-y-1">
+        {stocks.map((s) => (
+          <a
+            key={s.symbol}
+            href={getTickerUrl(s.symbol)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-3 text-xs hover:bg-[#161b22] rounded px-1 py-0.5"
+          >
+            <span className="font-mono font-bold text-[#e6edf3]">{s.symbol}</span>
+            <span className="text-[#8b949e] tabular-nums text-right">${s.price.toFixed(2)}</span>
+            <span className={`font-semibold tabular-nums text-right ${color}`}>{s.gapPercent >= 0 ? '+' : ''}{s.gapPercent.toFixed(1)}%</span>
+            <span className="text-[#8b949e] tabular-nums text-right">{s.freeFloat ? formatShares(s.freeFloat) : '—'}</span>
+          </a>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function ChangeIndicator({ item }: { item: MarketItem }) {
@@ -484,7 +565,7 @@ export default function MarketBriefingModal({ isOpen, onClose }: MarketBriefingM
               <Newspaper className="w-12 h-12 text-[#30363d] mx-auto mb-4" />
               <p className="text-[#8b949e] text-lg font-medium mb-2">No briefing available yet</p>
               <p className="text-[#484f58] text-sm">
-                The morning briefing is generated Mon-Fri at 8:00 AM ET.
+                The morning briefing is generated Mon-Fri at 8:30 AM ET.
               </p>
             </div>
           ) : (
@@ -563,6 +644,25 @@ export default function MarketBriefingModal({ isOpen, onClose }: MarketBriefingM
                     {briefing.stocks.map((item) => (
                       <ChangeIndicator key={item.symbol} item={item} />
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Pre-Market Gaps */}
+              {briefing.premarketGaps && (briefing.premarketGaps.gainers.length > 0 || briefing.premarketGaps.losers.length > 0) && (
+                <div>
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-2">
+                      <Search className="w-4 h-4 text-[#58a6ff]" />
+                      <h3 className="text-sm font-semibold text-white uppercase tracking-wide">Pre-Market Gaps</h3>
+                    </div>
+                    <span className="text-[10px] text-[#484f58]">
+                      as of {new Date(briefing.premarketGaps.asOf).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' })} ET · {briefing.premarketGaps.delayedMinutes}-min delayed
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <GapColumn label="Gapping up" stocks={briefing.premarketGaps.gainers} up />
+                    <GapColumn label="Gapping down" stocks={briefing.premarketGaps.losers} up={false} />
                   </div>
                 </div>
               )}
