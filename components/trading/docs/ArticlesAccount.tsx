@@ -135,7 +135,7 @@ export function PlansArticle() {
             [
               'Email notifications',
               <>
-                Two independent toggles, both Gold and up: the <Em>Morning Market Briefing</Em> (weekdays, 8 AM ET) and
+                Two independent toggles, both Gold and up: the <Em>Morning Market Briefing</Em> (weekdays, 8:30 AM ET) and
                 the <Em>Daily Market Recap</Em> (weekdays, 5 PM ET). See <DocLink doc="market">Market Tools</DocLink>.
               </>,
             ],

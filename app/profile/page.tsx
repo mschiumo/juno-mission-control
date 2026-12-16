@@ -544,7 +544,7 @@ export default function ProfilePage() {
                 <div>
                   <p className="text-sm font-medium text-white">Morning Market Briefing</p>
                   <p className="text-xs text-[#8b949e] mt-0.5">
-                    AI-generated market briefing delivered to your inbox each weekday at 8 AM EST
+                    AI-generated market briefing delivered to your inbox each weekday at 8:30 AM ET
                   </p>
                 </div>
               </div>

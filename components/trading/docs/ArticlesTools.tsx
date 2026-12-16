@@ -264,7 +264,7 @@ export function MarketArticle() {
           rows={[
             [
               'Morning Market Briefing',
-              <>Weekday mornings at <Em>8 AM ET</Em>, before the open — the same AI briefing the Briefing button opens in Trade Management, delivered to your inbox.</>,
+              <>Weekday mornings at <Em>8:30 AM ET</Em>, an hour before the open — the same AI briefing the Briefing button opens in Trade Management, delivered to your inbox.</>,
             ],
             [
               'Daily Market Recap',

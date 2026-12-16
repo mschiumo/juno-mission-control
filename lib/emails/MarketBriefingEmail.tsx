@@ -20,6 +20,20 @@ interface MarketItem {
 interface GapStock {
   symbol: string;
   gapPercent: number;
+  /** Latest pre-market price (present for the whole-market scan). */
+  price?: number;
+  /** Shares traded so far today, pre-market included. */
+  premarketVolume?: number;
+  /** premarketVolume as a fraction of the 90-day average day. */
+  relativeVolume?: number;
+}
+
+/** Provenance line for the gap list: when it was read, which session, how delayed, which filters. */
+interface GapMeta {
+  asOf: string;
+  session: string;
+  delayedMinutes: number;
+  filters: string;
 }
 
 interface CryptoMover {
@@ -72,6 +86,7 @@ interface BriefingEmailProps {
     gainers: GapStock[];
     losers: GapStock[];
   };
+  gapMeta?: GapMeta;
 }
 
 /* ------------------------------------------------------------------ */
@@ -190,20 +205,49 @@ function TickerCopyBox({ stocks, label, color, icon }: {
 }) {
   if (stocks.length === 0) return null;
   const top10 = stocks.slice(0, 10);
+  // Space-separated: the exact shape Trade Management → Watchlist → Bulk Import
+  // accepts, so the line can be selected, copied and pasted as-is.
+  const line = top10.map(s => s.symbol).join(' ');
   return (
     <Section style={{ padding: '8px 0' }}>
       <Text style={{ ...gapListLabel, color }}>
         <span style={{ marginRight: '6px' }}>{icon}</span>{label}
+        <span style={{ color: P.textTertiary, fontWeight: 500, marginLeft: '6px' }}>{top10.length}</span>
       </Text>
       <div style={tickerBox}>
-        <Text style={tickerBoxText}>{top10.map(s => s.symbol).join(', ')}</Text>
+        <Text style={tickerBoxText}>{line}</Text>
       </div>
-      <Text style={tickerBoxHint}>Select and copy tickers to your watchlist</Text>
-      <Text style={gapDetails}>
-        {top10.map(s => `${s.symbol} (${s.gapPercent >= 0 ? '+' : ''}${s.gapPercent.toFixed(1)}%)`).join('  ·  ')}
+      <Text style={tickerBoxHint}>
+        Select the line above and paste it into Trade Management → Watchlist → Bulk Import.
       </Text>
+      {top10.map(s => (
+        <Row key={s.symbol} style={gapRow}>
+          <Column style={{ width: '22%', verticalAlign: 'middle' as const }}>
+            <Link href={getTickerUrl(s.symbol)} style={{ ...gapSymbol, color }}>{s.symbol}</Link>
+          </Column>
+          <Column style={{ width: '22%', textAlign: 'right' as const, verticalAlign: 'middle' as const }}>
+            <Text style={gapCell}>{s.price !== undefined ? `$${s.price.toFixed(2)}` : '—'}</Text>
+          </Column>
+          <Column style={{ width: '22%', textAlign: 'right' as const, verticalAlign: 'middle' as const }}>
+            <Text style={{ ...gapCell, color, fontWeight: 700 }}>{s.gapPercent >= 0 ? '+' : ''}{s.gapPercent.toFixed(1)}%</Text>
+          </Column>
+          <Column style={{ width: '34%', textAlign: 'right' as const, verticalAlign: 'middle' as const, paddingRight: '4px' }}>
+            <Text style={gapCell}>
+              {s.premarketVolume !== undefined ? `${formatVolume(s.premarketVolume)} vol` : ''}
+              {s.relativeVolume !== undefined ? ` · ${Math.round(s.relativeVolume * 100)}% avg` : ''}
+            </Text>
+          </Column>
+        </Row>
+      ))}
     </Section>
   );
+}
+
+function formatVolume(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(0)}K`;
+  return `${Math.round(n)}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -328,7 +372,7 @@ function SectionHeader({ icon, title }: { icon: string; title: string }) {
 /*  Main component                                                     */
 /* ------------------------------------------------------------------ */
 
-export function MarketBriefingEmail({ date, indices, stocks, crypto, futures, cryptoBrief, quote, aiSummary, gapData }: BriefingEmailProps) {
+export function MarketBriefingEmail({ date, indices, stocks, crypto, futures, cryptoBrief, quote, aiSummary, gapData, gapMeta }: BriefingEmailProps) {
   const sentiment = SENTIMENT_CONFIG[aiSummary.sentiment] || SENTIMENT_CONFIG.neutral;
   const futuresList = futures ?? [];
   const allItems = [...futuresList, ...indices, ...stocks, ...crypto];
@@ -403,6 +447,11 @@ export function MarketBriefingEmail({ date, indices, stocks, crypto, futures, cr
       {gapData && (gapData.gainers.length > 0 || gapData.losers.length > 0) && (
         <Section style={card}>
           <SectionHeader icon={SECTION_ICONS.gaps} title="Pre-Market Gaps" />
+          {gapMeta && (
+            <Text style={gapMetaText}>
+              {gapMeta.session === 'pre-market' ? 'Pre-market' : 'Session'} prices as of {gapMeta.asOf} ({gapMeta.delayedMinutes}-min delayed) · {gapMeta.filters}
+            </Text>
+          )}
           <TickerCopyBox stocks={gapData.gainers} label="Gapping Up" color={P.positive} icon="🟢" />
           <TickerCopyBox stocks={gapData.losers} label="Gapping Down" color={P.negative} icon="🔴" />
         </Section>
@@ -677,11 +726,30 @@ const tickerBoxHint: React.CSSProperties = {
   fontStyle: 'italic' as const,
 };
 
-const gapDetails: React.CSSProperties = {
+const gapMetaText: React.CSSProperties = {
+  color: P.textTertiary,
+  fontSize: '10px',
+  lineHeight: '15px',
+  margin: '-4px 0 6px',
+};
+
+const gapRow: React.CSSProperties = {
+  padding: '5px 0',
+  borderBottom: `1px solid ${P.borderSubtle}`,
+};
+
+const gapSymbol: React.CSSProperties = {
+  fontSize: '12px',
+  fontWeight: 700,
+  fontFamily: 'monospace, Courier New, monospace',
+  textDecoration: 'none',
+};
+
+const gapCell: React.CSSProperties = {
   color: P.textSecondary,
   fontSize: '11px',
-  lineHeight: '18px',
-  margin: '6px 0 0',
+  lineHeight: '16px',
+  margin: 0,
 };
 
 const moverRow: React.CSSProperties = {

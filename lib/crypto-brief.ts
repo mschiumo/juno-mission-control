@@ -5,7 +5,7 @@
  *
  * Self-contained on purpose: the crypto screener/trader feature (PR #417) has
  * richer infrastructure, but the daily email must not depend on an unmerged
- * branch or on that feature's Redis cache being warm at 8 AM.
+ * branch or on that feature's Redis cache being warm at 8:30 AM.
  */
 
 export interface CryptoMover {

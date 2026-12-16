@@ -138,7 +138,7 @@ function MarketMock() {
   return (
     <div className={panel}>
       <div className="flex items-center gap-2 mb-3">
-        <span className={label}>Morning Briefing · 8:00 AM ET</span>
+        <span className={label}>Morning Briefing · 8:30 AM ET</span>
         <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-[#3fb950]/15 text-[#3fb950]">BULLISH</span>
       </div>
       <p className="text-xs text-[#c9d1d9] leading-relaxed mb-4">

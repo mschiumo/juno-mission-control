@@ -19,7 +19,8 @@ export interface PolygonSnapshot {
   lastTrade?: { p: number };
   // p = bid, P = ask, s = bid size, S = ask size (Polygon NBBO snapshot)
   lastQuote?: { p: number; P?: number; s?: number; S?: number };
-  min?: { c: number };
+  /** Latest minute bar; `av` is the running volume for the day (pre-market included). */
+  min?: { c: number; av?: number; t?: number };
   todaysChange?: number;
   todaysChangePerc?: number;
 }
@@ -294,12 +295,14 @@ export function processGaps(
     if (isLikelyADRBySymbol(snap.ticker)) continue;
     if (!snap.prevDay?.c) continue;
 
-    // During premarket, day.c is often 0 (no regular-session trades yet).
-    // Prefer lastTrade.p which reflects the most recent premarket/after-hours trade.
-    const currentPrice = snap.lastTrade?.p || snap.day?.c;
+    // During premarket, day.c/day.v are 0 (no regular-session trades yet) and
+    // lastTrade is absent on plans without the trades add-on, so fall back to
+    // the latest minute bar: min.c is the last (delayed) pre-market price and
+    // min.av the running volume for the day.
+    const currentPrice = snap.lastTrade?.p || snap.min?.c || snap.day?.c;
     if (!currentPrice) continue;
     const previousClose = snap.prevDay.c;
-    const volume = snap.day.v || 0;
+    const volume = snap.day.v || snap.min?.av || 0;
     // Use 90-day avg volume when available; fall back to prevDay volume during premarket
     const avgVol = avgVolumeMap?.[snap.ticker] ?? 0;
     const volumeForFilter = avgVol > 0

@@ -12,7 +12,7 @@
       "maxDuration": 300
     },
     "app/api/cron-jobs/market-briefing/route.ts": {
-      "maxDuration": 120
+      "maxDuration": 300
     },
     "app/api/cron-jobs/daily-market-recap/route.ts": {
       "maxDuration": 120
@@ -77,7 +77,7 @@
     },
     {
       "path": "/api/cron-jobs/market-briefing",
-      "schedule": "0 12,13 * * 1-5"
+      "schedule": "30 12,13 * * 1-5"
     },
     {
       "path": "/api/cron-jobs/daily-market-recap",

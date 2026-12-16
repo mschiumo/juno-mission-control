@@ -1,16 +1,23 @@
 /**
  * Morning Market Briefing Cron Job
  *
- * Runs Mon-Fri at 8:00 AM ET. Vercel cron has no timezone support, so
- * vercel.json fires this at both 12:00 and 13:00 UTC and the route itself
- * keeps only the firing that lands in the 8 AM ET hour (DST-proof: 12 UTC
- * during EDT, 13 UTC during EST). Add `?force=true` to bypass the gate.
+ * Runs Mon-Fri at 8:30 AM ET. Vercel cron has no timezone support, so
+ * vercel.json fires this at both 12:30 and 13:30 UTC and the route itself
+ * keeps only the firing that lands in the 8 AM ET hour (DST-proof: 12:30 UTC
+ * during EDT, 13:30 UTC during EST). Add `?force=true` to bypass the gate.
  * 1. Fetches index/stock quotes from Polygon, crypto from CoinGecko
- * 2. Fetches general market news from Finnhub
- * 3. Fetches real economic calendar + earnings data for upcoming events
- * 4. Sends everything to Claude to produce a concise, structured briefing
- * 5. Caches the structured result in Redis for the UI
- * 6. Posts to cron results, activity log, and Telegram
+ * 2. Scans the whole market for pre-market gappers (lib/premarket-gap-scan)
+ * 3. Fetches general market news from Finnhub
+ * 4. Fetches real economic calendar + earnings data for upcoming events
+ * 5. Sends everything to Claude to produce a concise, structured briefing
+ * 6. Caches the structured result in Redis for the UI
+ * 7. Posts to cron results, activity log, and emails subscribers
+ *
+ * Query flags:
+ *   ?preview=true — return the JSON, cache it, send nothing
+ *   ?force=true   — bypass the time-of-day and market-open gates
+ *   ?test=true    — generate for real but write no cache/logs and email only
+ *                   the owner (sample/verification run)
  */
 
 import { NextResponse } from 'next/server';
@@ -28,6 +35,13 @@ import { getDailyQuote } from '@/lib/daily-quote';
 import { getTodayInEST } from '@/lib/date-utils';
 import { addDays } from '@/lib/market-events';
 import { fetchCryptoBrief, type CryptoBriefData } from '@/lib/crypto-brief';
+import { MarketBriefingEmail } from '@/lib/emails/MarketBriefingEmail';
+import {
+  runPremarketGapScan,
+  describeGapParams,
+  formatCompactNumber,
+  type PremarketGapResult,
+} from '@/lib/premarket-gap-scan';
 
 const POLYGON_API_KEY = process.env.POLYGON_API_KEY;
 const FINNHUB_API_KEY = process.env.FINNHUB_API_KEY;
@@ -308,7 +322,7 @@ async function fetchMarketNews(): Promise<FinnhubNewsItem[]> {
       ),
     ]);
 
-    let articles: FinnhubNewsItem[] = [];
+    const articles: FinnhubNewsItem[] = [];
     if (generalRes.ok) {
       const data = await generalRes.json();
       if (Array.isArray(data)) articles.push(...data);
@@ -402,6 +416,8 @@ export interface BriefingData {
   crypto: MarketItem[];
   futures: MarketItem[];
   cryptoBrief?: CryptoBriefData;
+  /** Whole-market pre-market gap scan taken at generation time (15-min delayed). */
+  premarketGaps?: PremarketGapResult;
   quote?: { quote: string; author: string };
   aiSummary: {
     marketOverview: string;
@@ -425,6 +441,7 @@ async function generateAIBriefing(
   calendarEvents: string[],
   earningsEvents: string[],
   cryptoBrief: CryptoBriefData,
+  premarketGaps: PremarketGapResult | null,
 ): Promise<BriefingData['aiSummary']> {
   if (!ANTHROPIC_API_KEY) {
     return {
@@ -485,6 +502,19 @@ async function generateAIBriefing(
       : []),
   ].join('\n');
 
+  const fmtGap = (g: { symbol: string; price: number; gapPercent: number; premarketVolume: number; relativeVolume: number }) =>
+    `${g.symbol}: $${g.price.toFixed(2)} ${g.gapPercent >= 0 ? '+' : ''}${g.gapPercent.toFixed(1)}% vs prior close, ` +
+    `${formatCompactNumber(g.premarketVolume)} shares so far (${Math.round(g.relativeVolume * 100)}% of a normal day)`;
+  const gapContext = premarketGaps && (premarketGaps.gainers.length > 0 || premarketGaps.losers.length > 0)
+    ? [
+        `## Pre-Market Gaps (liquid names, ${premarketGaps.delayedMinutes}-min delayed, filters: ${describeGapParams(premarketGaps.params)})`,
+        '### Gapping up',
+        ...premarketGaps.gainers.map(fmtGap),
+        '### Gapping down',
+        ...premarketGaps.losers.map(fmtGap),
+      ].join('\n')
+    : '';
+
   const newsContext = news
     .slice(0, 15)
     .map((n, i) => `${i + 1}. [${n.source}] ${n.headline}\n   URL: ${n.url}\n   ${n.summary.slice(0, 200)}`)
@@ -522,6 +552,8 @@ Given the market data, news, and scheduled events below, produce a structured mo
 
 ${priceContext}
 
+${gapContext}
+
 ${cryptoContext}
 
 ## Recent News Headlines
@@ -543,7 +575,7 @@ Return ONLY valid JSON with this exact structure:
 }
 
 Rules:
-- bigMovers: 3-5 stocks/assets with the most notable moves. Include the percentage move and a short reason.
+- bigMovers: 3-5 stocks/assets with the most notable moves. Include the percentage move and a short reason. Prefer names from the Pre-Market Gaps section when one is explained by a headline above; never invent a reason — if none of the headlines explain a gap, say "no headline catalyst found".
 - newsHighlights: Top 3-5 headlines that DIRECTLY affect financial markets, stock prices, or the economy (e.g. earnings, Fed policy, trade/tariffs, sector moves, M&A, economic data). Exclude general news, politics, sports, entertainment, or human-interest stories unless they have a clear market impact. Rewrite each headline concisely and include the "url" field copied exactly from the corresponding source article above.
 - upcomingEvents: ONLY include events from the Economic Calendar and Upcoming Earnings sections provided above. Do NOT invent or guess at events, speaker schedules, or data releases that are not explicitly listed. If no events are provided, return an empty array. Every entry MUST begin with that event's date label exactly as it appears inside the square brackets, followed by " — " (e.g. "Tue Nov 17 — NVDA earnings Q3 2027 (after close)"). All dates and times are already in US Eastern time; never recompute, reword, or add a weekday or date yourself.
 - cryptoWatch.summary: ground it in the Crypto Big Movers / Trending / Memecoin data above; tie moves to news headlines when a connection exists. No hype.
@@ -610,11 +642,12 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const preview = searchParams.get('preview') === 'true';
     const force = searchParams.get('force') === 'true';
+    const test = searchParams.get('test') === 'true';
 
-    // DST-proof 8 AM ET gate: the cron fires at 12 and 13 UTC; only the one
-    // that lands in the 8 AM ET hour runs. Bail quietly (no activity-log
-    // entry) so the off-hour firing leaves no noise.
-    if (!force && !preview && etHour() !== BRIEFING_HOUR_ET) {
+    // DST-proof 8:30 AM ET gate: the cron fires at 12:30 and 13:30 UTC; only
+    // the one that lands in the 8 AM ET hour runs. Bail quietly (no
+    // activity-log entry) so the off-hour firing leaves no noise.
+    if (!force && !preview && !test && etHour() !== BRIEFING_HOUR_ET) {
       return NextResponse.json({
         success: true,
         skipped: 'outside-8am-et-window',
@@ -625,7 +658,7 @@ export async function GET(request: Request) {
 
     console.log('[MarketBriefing] Generating morning market briefing...');
 
-    if (!force && !isMarketOpenToday()) {
+    if (!force && !test && !isMarketOpenToday()) {
       const msg = '🪐 Market is closed today (weekend or holiday). No morning briefing needed.';
       await postToCronResults('Morning Market Briefing', msg, 'market');
       await logToActivityLog('Morning Market Briefing', 'Market closed', 'cron');
@@ -637,7 +670,7 @@ export async function GET(request: Request) {
     }
 
     // Fetch all data in parallel
-    const [indices, stocks, crypto, futures, news, calendarEvents, earningsEvents, cryptoBrief, dailyQuote] = await Promise.all([
+    const [indices, stocks, crypto, futures, news, calendarEvents, earningsEvents, cryptoBrief, dailyQuote, premarketGaps] = await Promise.all([
       fetchPolygonSnapshots(['SPY', 'QQQ', 'DIA', 'VIX']),
       fetchPolygonSnapshots(['AAPL', 'NVDA', 'MSFT', 'TSLA', 'META', 'AMZN', 'GOOGL']),
       fetchCoinGeckoPrices(),
@@ -648,10 +681,22 @@ export async function GET(request: Request) {
       fetchCryptoBrief(),
       // Same daily motivational quote shown on the dashboard banner
       getDailyQuote().then(r => r.data).catch(() => null),
+      // Whole-market pre-market gap scan. A failure here must not sink the
+      // briefing — fall through to the cached 6:30 scan below.
+      runPremarketGapScan().catch((err) => {
+        console.error('[MarketBriefing] Pre-market gap scan failed:', err);
+        return null;
+      }),
     ]);
+    if (premarketGaps) {
+      console.log(
+        `[MarketBriefing] Pre-market gaps: ${premarketGaps.gainers.length} up / ${premarketGaps.losers.length} down ` +
+        `(scanned ${premarketGaps.stats.scanned}, passed filters ${premarketGaps.stats.passed}, cap-checked ${premarketGaps.stats.capChecked})`,
+      );
+    }
 
     // Generate AI summary
-    const aiSummary = await generateAIBriefing(indices, stocks, crypto, futures, news, calendarEvents, earningsEvents, cryptoBrief);
+    const aiSummary = await generateAIBriefing(indices, stocks, crypto, futures, news, calendarEvents, earningsEvents, cryptoBrief, premarketGaps);
 
     const today = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York' });
     const briefing: BriefingData = {
@@ -662,30 +707,82 @@ export async function GET(request: Request) {
       crypto,
       futures,
       cryptoBrief,
+      premarketGaps: premarketGaps ?? undefined,
       quote: dailyQuote ? { quote: dailyQuote.quote, author: dailyQuote.author } : undefined,
       aiSummary,
     };
 
-    // Cache in Redis for the UI
-    const redis = await getRedisClient();
-    await redis.set(BRIEFING_CACHE_KEY, JSON.stringify(briefing));
+    // Cache in Redis for the UI (a test run leaves the live cache alone)
+    if (!test) {
+      const redis = await getRedisClient();
+      await redis.set(BRIEFING_CACHE_KEY, JSON.stringify(briefing));
+    }
 
     if (preview) {
       return NextResponse.json({ success: true, data: briefing, durationMs: Date.now() - startTime });
     }
 
-    // Read cached gap scan data (from the earlier pre-market cron run)
-    let gapData: { gainers: { symbol: string; gapPercent: number }[]; losers: { symbol: string; gapPercent: number }[] } | undefined;
-    try {
-      const cached = await getCachedGapScanResults() as { data?: { gainers?: unknown[]; losers?: unknown[] } } | null;
-      if (cached?.data?.gainers || cached?.data?.losers) {
-        gapData = {
-          gainers: (cached.data.gainers || []).slice(0, 10).map((g: any) => ({ symbol: g.symbol, gapPercent: g.gapPercent })), // eslint-disable-line @typescript-eslint/no-explicit-any
-          losers: (cached.data.losers || []).slice(0, 10).map((l: any) => ({ symbol: l.symbol, gapPercent: l.gapPercent })), // eslint-disable-line @typescript-eslint/no-explicit-any
-        };
+    // Gap list for the email: the fresh whole-market scan, else the cached
+    // 6:30 gap-scanner run as a fallback.
+    type EmailGap = { symbol: string; gapPercent: number; price?: number; premarketVolume?: number; relativeVolume?: number };
+    let gapData: { gainers: EmailGap[]; losers: EmailGap[] } | undefined;
+    let gapMeta: { asOf: string; session: string; delayedMinutes: number; filters: string } | undefined;
+    if (premarketGaps && (premarketGaps.gainers.length > 0 || premarketGaps.losers.length > 0)) {
+      const pick = (g: PremarketGapResult['gainers'][number]): EmailGap => ({
+        symbol: g.symbol, gapPercent: g.gapPercent, price: g.price, premarketVolume: g.premarketVolume, relativeVolume: g.relativeVolume,
+      });
+      gapData = { gainers: premarketGaps.gainers.map(pick), losers: premarketGaps.losers.map(pick) };
+      gapMeta = {
+        asOf: new Date(premarketGaps.asOf).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) + ' ET',
+        session: premarketGaps.marketSession,
+        delayedMinutes: premarketGaps.delayedMinutes,
+        filters: describeGapParams(premarketGaps.params),
+      };
+    } else {
+      try {
+        const cached = await getCachedGapScanResults() as { data?: { gainers?: unknown[]; losers?: unknown[] } } | null;
+        if (cached?.data?.gainers || cached?.data?.losers) {
+          gapData = {
+            gainers: (cached.data.gainers || []).slice(0, 10).map((g: any) => ({ symbol: g.symbol, gapPercent: g.gapPercent, price: g.price })), // eslint-disable-line @typescript-eslint/no-explicit-any
+            losers: (cached.data.losers || []).slice(0, 10).map((l: any) => ({ symbol: l.symbol, gapPercent: l.gapPercent, price: l.price })), // eslint-disable-line @typescript-eslint/no-explicit-any
+          };
+        }
+      } catch (err) {
+        console.warn('[MarketBriefing] Could not read cached gap data:', err);
       }
-    } catch (err) {
-      console.warn('[MarketBriefing] Could not read cached gap data:', err);
+    }
+
+    const subject = () => `Morning Brief — ${briefing.date}`;
+    const buildEmail = () => {
+      return MarketBriefingEmail({
+        date: briefing.date,
+        indices: briefing.indices,
+        stocks: briefing.stocks,
+        crypto: briefing.crypto,
+        futures: briefing.futures,
+        cryptoBrief: briefing.cryptoBrief,
+        quote: briefing.quote,
+        aiSummary: briefing.aiSummary,
+        gapData,
+        gapMeta,
+      });
+    };
+
+    // Test mode: email only the owner as a sample, touch nothing else.
+    if (test) {
+      const { OWNER_EMAIL } = await import('@/lib/owner');
+      const { sendEmail } = await import('@/lib/email');
+      const result = await sendEmail({ to: OWNER_EMAIL, subject: subject(), react: buildEmail() });
+      return NextResponse.json({
+        success: result.success,
+        sentTo: OWNER_EMAIL,
+        emailId: result.id,
+        error: result.error,
+        gaps: premarketGaps
+          ? { gainers: premarketGaps.gainers.map((g) => `${g.symbol} ${g.gapPercent}%`), losers: premarketGaps.losers.map((g) => `${g.symbol} ${g.gapPercent}%`), stats: premarketGaps.stats, session: premarketGaps.marketSession }
+          : null,
+        durationMs: Date.now() - startTime,
+      });
     }
 
     // Post to cron results, activity log, and send combined email
@@ -701,24 +798,7 @@ export async function GET(request: Request) {
         `Generated with ${indices.length} indices, ${stocks.length} stocks, AI summary${gapData ? `, ${gapData.gainers.length + gapData.losers.length} gaps` : ''}`,
         'cron',
       ),
-      sendEmailsToSubscribers(
-        ['marketBriefing', 'gapScanner'],
-        () => `Morning Brief — ${briefing.date}`,
-        () => {
-          const { MarketBriefingEmail } = require('@/lib/emails/MarketBriefingEmail');
-          return MarketBriefingEmail({
-            date: briefing.date,
-            indices: briefing.indices,
-            stocks: briefing.stocks,
-            crypto: briefing.crypto,
-            futures: briefing.futures,
-            cryptoBrief: briefing.cryptoBrief,
-            quote: briefing.quote,
-            aiSummary: briefing.aiSummary,
-            gapData,
-          });
-        },
-      ),
+      sendEmailsToSubscribers(['marketBriefing', 'gapScanner'], subject, buildEmail),
     ]);
 
     if (emailResult.sent > 0) {
