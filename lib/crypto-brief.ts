@@ -1,7 +1,7 @@
 /**
  * Crypto data for the Morning Market Briefing email — big movers among
- * established coins (CoinGecko top-250), trending searches (retail-attention
- * proxy), and the day's memecoin movers (DEX Screener). All free-tier, no keys.
+ * established coins (CoinGecko top-250) and trending searches (retail-attention
+ * proxy). All free-tier, no keys. (Memecoin movers were removed Dec 2026.)
  *
  * Self-contained on purpose: the crypto screener/trader feature (PR #417) has
  * richer infrastructure, but the daily email must not depend on an unmerged
@@ -16,25 +16,12 @@ export interface CryptoMover {
   marketCapUsd: number;
 }
 
-export interface MemecoinMover {
-  symbol: string;
-  name: string;
-  chain: string;
-  priceUsd: number;
-  changePct24h: number;
-  volumeH24Usd: number;
-  liquidityUsd: number;
-  url: string;
-}
-
 export interface CryptoBriefData {
   /** Top-250 coins by market cap with the largest 24h moves (mcap ≥ $100M). */
   gainers: CryptoMover[];
   losers: CryptoMover[];
   /** CoinGecko trending searches — what retail is looking at right now. */
   trending: string[];
-  /** Largest 24h movers among liquid Solana memecoins (DEX Screener). */
-  memecoins: MemecoinMover[];
   /** One-line market context: total mcap 24h change + BTC dominance. */
   globalLine: string | null;
 }
@@ -111,71 +98,12 @@ async function fetchGlobalLine(): Promise<string | null> {
   return parts.join(' · ');
 }
 
-interface GeckoTerminalPool {
-  attributes?: {
-    address?: string;
-    name?: string; // "WIF / SOL"
-    base_token_price_usd?: string;
-    price_change_percentage?: { h24?: string | number };
-    volume_usd?: { h24?: string | number };
-    reserve_in_usd?: string;
-    market_cap_usd?: string | null;
-    fdv_usd?: string | null;
-  };
-}
-
-/**
- * GeckoTerminal trending pools (free, 30 req/min) — the actual memecoin flow
- * of the day. Liquidity/volume floors keep out $5k-pool rug candidates.
- */
-async function fetchMemecoinMovers(): Promise<MemecoinMover[]> {
-  const data = await fetchJson<{ data?: GeckoTerminalPool[] }>(
-    'https://api.geckoterminal.com/api/v2/networks/solana/trending_pools',
-  );
-  const seen = new Set<string>();
-  return (data?.data ?? [])
-    .map((pool) => {
-      const a = pool.attributes ?? {};
-      const symbol = (a.name ?? '').split(' / ')[0]?.trim() ?? '';
-      const mcap = parseFloat(a.market_cap_usd ?? '') || parseFloat(a.fdv_usd ?? '') || 0;
-      return {
-        symbol,
-        name: symbol,
-        chain: 'solana',
-        priceUsd: parseFloat(a.base_token_price_usd ?? '0'),
-        changePct24h: Number(a.price_change_percentage?.h24 ?? 0),
-        volumeH24Usd: Number(a.volume_usd?.h24 ?? 0),
-        liquidityUsd: parseFloat(a.reserve_in_usd ?? '0'),
-        marketCapUsd: mcap,
-        url: a.address ? `https://www.geckoterminal.com/solana/pools/${a.address}` : '',
-      };
-    })
-    .filter(
-      (m) =>
-        !!m.symbol &&
-        m.liquidityUsd >= 100_000 &&
-        m.volumeH24Usd >= 250_000 &&
-        m.marketCapUsd > 0 &&
-        m.marketCapUsd <= 500_000_000 && // memecoin territory, not majors
-        m.changePct24h !== 0,
-    )
-    .sort((a, b) => Math.abs(b.changePct24h) - Math.abs(a.changePct24h))
-    .filter((m) => {
-      if (seen.has(m.symbol)) return false;
-      seen.add(m.symbol);
-      return true;
-    })
-    .slice(0, 3)
-    .map(({ marketCapUsd: _mcap, ...m }) => m);
-}
-
 /** Fetch everything in parallel; every part degrades to empty on failure. */
 export async function fetchCryptoBrief(): Promise<CryptoBriefData> {
-  const [movers, trending, memecoins, globalLine] = await Promise.all([
+  const [movers, trending, globalLine] = await Promise.all([
     fetchTopMovers(),
     fetchTrending(),
-    fetchMemecoinMovers(),
     fetchGlobalLine(),
   ]);
-  return { ...movers, trending, memecoins, globalLine };
+  return { ...movers, trending, globalLine };
 }

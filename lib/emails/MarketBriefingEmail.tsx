@@ -40,22 +40,10 @@ interface CryptoMover {
   marketCapUsd: number;
 }
 
-interface MemecoinMover {
-  symbol: string;
-  name: string;
-  chain: string;
-  priceUsd: number;
-  changePct24h: number;
-  volumeH24Usd: number;
-  liquidityUsd: number;
-  url: string;
-}
-
 interface CryptoBriefData {
   gainers: CryptoMover[];
   losers: CryptoMover[];
   trending: string[];
-  memecoins: MemecoinMover[];
   globalLine: string | null;
 }
 
@@ -295,29 +283,10 @@ function CryptoWatchSection({ cryptoBrief, cryptoWatch }: {
         </>
       )}
 
-      {cryptoBrief && cryptoBrief.memecoins.length > 0 && (
-        <>
-          <TickerGroupLabel label="Memecoin Movers (Solana DEX)" icon="🐸" />
-          <Text style={memecoinLine}>
-            {cryptoBrief.memecoins.map((m, i) => (
-              <React.Fragment key={m.symbol}>
-                {i > 0 && '  ·  '}
-                {m.url
-                  ? <Link href={m.url} style={{ color: P.info, textDecoration: 'none' }}>{m.symbol}</Link>
-                  : m.symbol}
-                <span style={{ color: m.changePct24h >= 0 ? P.positive : P.negative }}>
-                  {' '}{m.changePct24h >= 0 ? '+' : ''}{m.changePct24h.toFixed(0)}%
-                </span>
-              </React.Fragment>
-            ))}
-          </Text>
-        </>
-      )}
-
       {cryptoBrief && cryptoBrief.trending.length > 0 && (
         <>
           <TickerGroupLabel label="Trending Searches" icon="🔥" />
-          <Text style={memecoinLine}>{cryptoBrief.trending.join('  ·  ')}</Text>
+          <Text style={inlineListLine}>{cryptoBrief.trending.join('  ·  ')}</Text>
         </>
       )}
 
@@ -449,22 +418,18 @@ export function MarketBriefingEmail({ date, indices, stocks, crypto, futures, cr
             return (
               <Section key={i} style={moverRow}>
                 <Row>
-                  <Column style={{ width: '65%', verticalAlign: 'top' as const }}>
-                    <Row>
-                      <Column style={{ width: 'auto' }}>
-                        <Link href={getTickerUrl(mover.symbol)} style={moverLink}>{mover.symbol}</Link>
-                      </Column>
-                      <Column style={{ width: 'auto', paddingLeft: '10px' }}>
-                        <Text style={{
-                          ...moverMoveBadge,
-                          backgroundColor: isDown ? P.negativeDim : P.positiveDim,
-                          color: isDown ? P.negative : P.positive,
-                          border: `1px solid ${isDown ? P.negative : P.positive}30`,
-                        }}>
-                          {mover.move}
-                        </Text>
-                      </Column>
-                    </Row>
+                  <Column style={{ width: '100%', verticalAlign: 'top' as const }}>
+                    <Text style={moverHeadline}>
+                      <span style={{
+                        ...moverMoveBadge,
+                        backgroundColor: isDown ? P.negativeDim : P.positiveDim,
+                        color: isDown ? P.negative : P.positive,
+                        border: `1px solid ${isDown ? P.negative : P.positive}30`,
+                      }}>
+                        {mover.move}
+                      </span>
+                      <Link href={getTickerUrl(mover.symbol)} style={moverLink}>{mover.symbol}</Link>
+                    </Text>
                     <Text style={moverReason}>{mover.reason}</Text>
                   </Column>
                 </Row>
@@ -474,7 +439,7 @@ export function MarketBriefingEmail({ date, indices, stocks, crypto, futures, cr
         </Section>
       )}
 
-      {/* Crypto Watch — big movers, memecoins, trending, CLARITY Act */}
+      {/* Crypto Watch — big movers, trending, CLARITY Act */}
       <CryptoWatchSection cryptoBrief={cryptoBrief} cryptoWatch={aiSummary.cryptoWatch} />
 
       {/* News */}
@@ -745,6 +710,12 @@ const moverLink: React.CSSProperties = {
   fontSize: '15px',
   fontWeight: 700,
   textDecoration: 'none',
+  verticalAlign: 'middle' as const,
+};
+
+const moverHeadline: React.CSSProperties = {
+  margin: 0,
+  lineHeight: '22px',
 };
 
 const moverMoveBadge: React.CSSProperties = {
@@ -753,7 +724,10 @@ const moverMoveBadge: React.CSSProperties = {
   fontWeight: 700,
   padding: '2px 9px',
   borderRadius: '5px',
-  margin: 0,
+  margin: '0 10px 0 0',
+  minWidth: '44px',
+  textAlign: 'center' as const,
+  verticalAlign: 'middle' as const,
 };
 
 const moverReason: React.CSSProperties = {
@@ -804,7 +778,7 @@ const cryptoGlobalLine: React.CSSProperties = {
   margin: '8px 0 0',
 };
 
-const memecoinLine: React.CSSProperties = {
+const inlineListLine: React.CSSProperties = {
   color: P.textPrimary,
   fontSize: '12px',
   lineHeight: '20px',

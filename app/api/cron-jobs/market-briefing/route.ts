@@ -491,15 +491,6 @@ async function generateAIBriefing(
     ...(cryptoBrief.trending.length > 0
       ? ['', '## Trending Crypto Searches (retail attention)', cryptoBrief.trending.join(', ')]
       : []),
-    ...(cryptoBrief.memecoins.length > 0
-      ? [
-          '',
-          '## Memecoin Movers (Solana DEX, liquid pairs)',
-          ...cryptoBrief.memecoins.map(
-            (m) => `${m.name} (${m.symbol}): ${m.changePct24h >= 0 ? '+' : ''}${m.changePct24h.toFixed(0)}% 24h, $${Math.round(m.volumeH24Usd / 1000)}k volume`,
-          ),
-        ]
-      : []),
   ].join('\n');
 
   const fmtGap = (g: { symbol: string; price: number; gapPercent: number; premarketVolume: number; relativeVolume: number }) =>
@@ -578,7 +569,7 @@ Rules:
 - bigMovers: 3-5 stocks/assets with the most notable moves. Include the percentage move and a short reason. Prefer names from the Pre-Market Gaps section when one is explained by a headline above; never invent a reason — if none of the headlines explain a gap, say "no headline catalyst found".
 - newsHighlights: Top 3-5 headlines that DIRECTLY affect financial markets, stock prices, or the economy (e.g. earnings, Fed policy, trade/tariffs, sector moves, M&A, economic data). Exclude general news, politics, sports, entertainment, or human-interest stories unless they have a clear market impact. Rewrite each headline concisely and include the "url" field copied exactly from the corresponding source article above.
 - upcomingEvents: ONLY include events from the Economic Calendar and Upcoming Earnings sections provided above. Do NOT invent or guess at events, speaker schedules, or data releases that are not explicitly listed. If no events are provided, return an empty array. Every entry MUST begin with that event's date label exactly as it appears inside the square brackets, followed by " — " (e.g. "Tue Nov 17 — NVDA earnings Q3 2027 (after close)"). All dates and times are already in US Eastern time; never recompute, reword, or add a weekday or date yourself.
-- cryptoWatch.summary: ground it in the Crypto Big Movers / Trending / Memecoin data above; tie moves to news headlines when a connection exists. No hype.
+- cryptoWatch.summary: ground it in the Crypto Big Movers / Trending data above; tie moves to news headlines when a connection exists. No hype.
 - cryptoWatch.regulatory: context — the CLARITY Act (Digital Asset Market Clarity Act, H.R. 3633) is the US crypto market-structure bill splitting SEC/CFTC jurisdiction; it passed the House in July 2025 and Senate action has been pending since. Related terms in headlines: "market structure bill", "GENIUS Act" (stablecoins, already law), SEC/CFTC digital-asset rulemaking. Report ONLY developments present in today's headlines. If none of today's headlines touch crypto regulation, use exactly: "No new developments today."
 - Be specific with numbers. No generic filler.
 - Return ONLY valid JSON, no markdown, no preamble.`,
