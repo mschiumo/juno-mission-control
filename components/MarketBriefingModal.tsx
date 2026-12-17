@@ -19,6 +19,7 @@ import {
   Check,
 } from 'lucide-react';
 import EmailCTA from './EmailCTA';
+import { isYieldSymbol, formatYieldLevel, formatYieldChangeBps, displayMarketSymbol } from '@/lib/yield-display';
 
 interface MarketItem {
   symbol: string;
@@ -95,6 +96,10 @@ function getTickerUrl(symbol: string): string {
   if (symbol === 'VIX') {
     return `https://www.tradingview.com/chart/?symbol=TVC:VIX`;
   }
+  if (symbol === '^TYX') {
+    // CBOE 30-year yield index → TradingView's US30Y cash yield.
+    return `https://www.tradingview.com/chart/?symbol=TVC:US30Y`;
+  }
   return `https://www.tradingview.com/chart/?symbol=${symbol}`;
 }
 
@@ -131,7 +136,7 @@ function GapColumn({ label, stocks, up }: { label: string; stocks: PremarketGapS
           aria-label={`Copy ${label.toLowerCase()} tickers`}
         >
           {copied ? <Check className="w-3 h-3 text-[#3fb950]" /> : <Copy className="w-3 h-3" />}
-          {copied ? 'Copied' : 'Copy tickers'}
+          {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
       <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-3 px-1 text-[9px] uppercase tracking-wider text-[#484f58] mb-1">
@@ -171,18 +176,20 @@ function ChangeIndicator({ item }: { item: MarketItem }) {
       className="group flex items-center justify-between py-2 px-3 bg-[#0d1117] rounded-lg border border-[#21262d] hover:border-[#F97316]/50 transition-colors"
     >
       <div className="flex items-center gap-2 min-w-0">
-        <span className="text-xs text-[#8b949e] font-mono w-10 flex-shrink-0">{item.symbol}</span>
+        <span className="text-xs text-[#8b949e] font-mono w-10 flex-shrink-0">{displayMarketSymbol(item.symbol)}</span>
         <span className="text-sm text-[#e6edf3] truncate">{item.name}</span>
         <ExternalLink className="w-3 h-3 text-[#8b949e] opacity-0 group-hover:opacity-50 transition-opacity flex-shrink-0" />
       </div>
       <div className="flex items-center gap-3 flex-shrink-0">
         <span className="text-sm text-[#e6edf3] font-medium tabular-nums">
-          ${item.symbol === 'BTC' || item.symbol === 'ETH' ? item.price.toLocaleString() : item.price.toFixed(2)}
+          {isYieldSymbol(item.symbol)
+            ? formatYieldLevel(item.price)
+            : `$${item.symbol === 'BTC' || item.symbol === 'ETH' ? item.price.toLocaleString() : item.price.toFixed(2)}`}
         </span>
         <div className={`flex items-center gap-1 ${color}`}>
           <Icon className="w-3 h-3" />
           <span className="text-xs font-medium tabular-nums">
-            {sign}{item.changePercent}%
+            {isYieldSymbol(item.symbol) ? formatYieldChangeBps(item.change) : `${sign}${item.changePercent}%`}
           </span>
         </div>
       </div>
@@ -499,7 +506,7 @@ export default function MarketBriefingModal({ isOpen, onClose }: MarketBriefingM
 
   return (
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-      <div className="bg-[#161b22] border border-[#30363d] rounded-xl w-full max-w-3xl max-h-[90vh] overflow-hidden">
+      <div className="bg-[#161b22] border border-[#30363d] rounded-xl w-full max-w-4xl max-h-[90vh] overflow-hidden">
         {/* Header */}
         <div className="bg-gradient-to-r from-[#1a1f2e] to-[#161b22] border-b border-[#30363d] p-6">
           <div className="flex items-center justify-between">

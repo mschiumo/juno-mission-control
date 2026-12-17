@@ -7,6 +7,7 @@ import {
 } from '@react-email/components';
 import * as React from 'react';
 import { EmailLayout } from './EmailLayout';
+import { isYieldSymbol, formatYieldLevel, formatYieldChangeBps, displayMarketSymbol } from '@/lib/yield-display';
 
 interface MarketItem {
   symbol: string;
@@ -124,6 +125,8 @@ const FUTURES_TV_MAP: Record<string, string> = {
   'SI=F':  'COMEX:SI1!',
   'ZB=F':  'CBOT:ZB1!',
   'DX=F':  'ICEUS:DX1!',
+  // CBOE 30-year yield index → TradingView's US30Y cash yield.
+  '^TYX':  'TVC:US30Y',
 };
 
 function getTickerUrl(symbol: string): string {
@@ -134,11 +137,13 @@ function getTickerUrl(symbol: string): string {
 }
 
 function displaySymbol(symbol: string): string {
-  // Futures: drop "=F" suffix for readability ("ES" reads better than "ES=F").
-  return symbol.endsWith('=F') ? symbol.slice(0, -2) : symbol;
+  // Futures: drop "=F" suffix for readability ("ES" reads better than "ES=F");
+  // yield indices drop Yahoo's leading caret ("TYX").
+  return displayMarketSymbol(symbol);
 }
 
 function formatPrice(price: number, symbol: string): string {
+  if (isYieldSymbol(symbol)) return formatYieldLevel(price);
   if (symbol === 'BTC' || symbol === 'ETH') {
     return `$${price.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
   }
@@ -172,7 +177,7 @@ function TickerRow({ item }: { item: MarketItem }) {
           backgroundColor: isUp ? P.positiveDim : P.negativeDim,
           color: isUp ? P.positive : P.negative,
         }}>
-          {sign}{item.changePercent.toFixed(2)}%
+          {isYieldSymbol(item.symbol) ? formatYieldChangeBps(item.change) : `${sign}${item.changePercent.toFixed(2)}%`}
         </Text>
       </Column>
     </Row>
