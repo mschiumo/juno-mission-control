@@ -147,7 +147,8 @@ function formatPrice(price: number, symbol: string): string {
   if (symbol === 'BTC' || symbol === 'ETH') {
     return `$${price.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
   }
-  return `$${price.toFixed(2)}`;
+  // Thousands separators so index futures read as "$27,004.00", not "$27004.00".
+  return `$${price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 /* ------------------------------------------------------------------ */

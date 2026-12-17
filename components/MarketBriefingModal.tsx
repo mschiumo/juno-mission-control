@@ -103,6 +103,12 @@ function getTickerUrl(symbol: string): string {
   return `https://www.tradingview.com/chart/?symbol=${symbol}`;
 }
 
+/** "$27,004.00" for dollar-priced rows; BTC/ETH drop the cents. */
+function formatDollarPrice(price: number, symbol: string): string {
+  if (symbol === 'BTC' || symbol === 'ETH') return `$${price.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+  return `$${price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 function normalizeNewsHighlight(item: NewsHighlight | string): NewsHighlight {
   return typeof item === 'string' ? { headline: item, url: '' } : item;
 }
@@ -182,9 +188,7 @@ function ChangeIndicator({ item }: { item: MarketItem }) {
       </div>
       <div className="flex items-center gap-3 flex-shrink-0">
         <span className="text-sm text-[#e6edf3] font-medium tabular-nums">
-          {isYieldSymbol(item.symbol)
-            ? formatYieldLevel(item.price)
-            : `$${item.symbol === 'BTC' || item.symbol === 'ETH' ? item.price.toLocaleString() : item.price.toFixed(2)}`}
+          {isYieldSymbol(item.symbol) ? formatYieldLevel(item.price) : formatDollarPrice(item.price, item.symbol)}
         </span>
         <div className={`flex items-center gap-1 ${color}`}>
           <Icon className="w-3 h-3" />
