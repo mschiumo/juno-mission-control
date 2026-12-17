@@ -81,7 +81,7 @@ export interface PremarketGapParams {
 export const DEFAULT_PREMARKET_GAP_PARAMS: PremarketGapParams = {
   minGapPercent: 5,
   minPremarketVolume: 25_000,
-  minPremarketDollarVolume: 250_000,
+  minPremarketDollarVolume: 100_000,
   minAvgDailyVolume: 1_000_000,
   minPrice: 0, // no floor — sub-$5 gappers are wanted
   maxPrice: 500,
