@@ -103,7 +103,7 @@ describe('rankGapCandidates', () => {
   });
 
   it('enforces the dollar-volume floor separately from the share floor', () => {
-    const cheap = premarketSnap('CHEAP', { prevClose: 5, minClose: 5.5, av: 40_000 }); // $220k
+    const cheap = premarketSnap('CHEAP', { prevClose: 2, minClose: 2.2, av: 40_000 }); // $88k
     const r = rankGapCandidates([cheap], P, { CHEAP: 3_000_000 });
     expect(r.gainers).toHaveLength(0);
     expect(r.stats.skipped.dollarVolume).toBe(1);
@@ -194,7 +194,7 @@ describe('formatting', () => {
 
   it('describeGapParams summarises the owner thresholds', () => {
     expect(describeGapParams(P)).toBe(
-      'gap ≥ 5% · pre-market vol ≥ 25K · $ vol ≥ $250K · 90-day avg vol ≥ 1.0M · ≤ $500 · cap ≥ $50.0M',
+      'gap ≥ 5% · pre-market vol ≥ 25K · $ vol ≥ $100K · 90-day avg vol ≥ 1.0M · ≤ $500 · cap ≥ $50.0M',
     );
   });
 });
