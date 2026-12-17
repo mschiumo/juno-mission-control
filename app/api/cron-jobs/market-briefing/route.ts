@@ -36,6 +36,7 @@ import { getTodayInEST } from '@/lib/date-utils';
 import { addDays } from '@/lib/market-events';
 import { fetchCryptoBrief, type CryptoBriefData } from '@/lib/crypto-brief';
 import { MarketBriefingEmail } from '@/lib/emails/MarketBriefingEmail';
+import { isYieldSymbol, formatYieldLevel, formatYieldChangeBps } from '@/lib/yield-display';
 import {
   runPremarketGapScan,
   describeGapParams,
@@ -140,7 +141,9 @@ const SYMBOL_NAMES: Record<string, string> = {
 
 // Yahoo continuous front-month futures — overnight read on equity index risk,
 // energy, metals, rates, and the dollar. Polygon's free tier doesn't expose
-// these, so we go to Yahoo directly.
+// these, so we go to Yahoo directly. The 30-year Treasury yield (^TYX, a CBOE
+// index Yahoo quotes in percent) rides along so the rates read is a level,
+// not just the ZB bond-price move.
 const FUTURES_SYMBOLS: { symbol: string; name: string }[] = [
   { symbol: 'ES=F',  name: 'S&P 500 Futures' },
   { symbol: 'NQ=F',  name: 'Nasdaq 100 Futures' },
@@ -150,6 +153,7 @@ const FUTURES_SYMBOLS: { symbol: string; name: string }[] = [
   { symbol: 'GC=F',  name: 'Gold Futures' },
   { symbol: 'ZB=F',  name: '30-Yr Treasury Bond Futures' },
   { symbol: 'DX=F',  name: 'US Dollar Index Futures' },
+  { symbol: '^TYX',  name: '30-Year Treasury Yield' },
 ];
 
 async function fetchYahooFuture(symbol: string, name: string): Promise<MarketItem | null> {
@@ -173,11 +177,14 @@ async function fetchYahooFuture(symbol: string, name: string): Promise<MarketIte
     const change = price - prevClose;
     const changePercent = prevClose > 0 ? (change / prevClose) * 100 : 0;
     if (price <= 0) return null;
+    // Yields keep a third decimal so a 6.9 bps move isn't rounded to 7 before
+    // the UI formats it.
+    const decimals = isYieldSymbol(symbol) ? 3 : 2;
     return {
       symbol,
       name,
-      price: +price.toFixed(2),
-      change: +change.toFixed(2),
+      price: +price.toFixed(decimals),
+      change: +change.toFixed(decimals),
       changePercent: +changePercent.toFixed(2),
       status: change >= 0 ? 'up' : 'down',
     };
@@ -457,9 +464,10 @@ async function generateAIBriefing(
 
   const priceContext = [
     '## Futures (overnight)',
-    ...futures.map(
-      (f) =>
-        `${f.name} (${f.symbol}): $${f.price.toFixed(2)} ${f.change >= 0 ? '+' : ''}${f.change} (${f.change >= 0 ? '+' : ''}${f.changePercent}%)`,
+    ...futures.map((f) =>
+      isYieldSymbol(f.symbol)
+        ? `${f.name} (${f.symbol}): ${formatYieldLevel(f.price)} ${formatYieldChangeBps(f.change)}`
+        : `${f.name} (${f.symbol}): $${f.price.toFixed(2)} ${f.change >= 0 ? '+' : ''}${f.change} (${f.change >= 0 ? '+' : ''}${f.changePercent}%)`,
     ),
     '',
     '## Index Prices',
