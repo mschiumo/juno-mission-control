@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useState, useEffect } from 'react';
-import { CalendarDays, RefreshCw, TrendingUp, Landmark, Scale, Globe } from 'lucide-react';
+import { CalendarDays, RefreshCw, TrendingUp, Landmark, Scale, Globe, BarChart3 } from 'lucide-react';
 import type { MarketEvent } from '@/app/api/market-events/route';
 
 const TYPE_CONFIG = {
@@ -18,6 +18,13 @@ const TYPE_CONFIG = {
     border: 'border-[#58a6ff]/30',
     text: 'text-[#58a6ff]',
     icon: Globe,
+  },
+  data: {
+    label: 'Data',
+    bg: 'bg-[#f472b6]/10',
+    border: 'border-[#f472b6]/30',
+    text: 'text-[#f472b6]',
+    icon: BarChart3,
   },
   earnings: {
     label: 'Earnings',
@@ -69,7 +76,7 @@ export default function MarketEventsCard() {
         <div className="flex items-center gap-2">
           <CalendarDays className="w-4 h-4 text-[#F97316]" />
           <span className="text-sm font-semibold text-white">Today&apos;s Events</span>
-          <span className="text-[10px] text-[#8b949e] hidden sm:inline">Today &amp; {nextDayText} · FOMC · Central banks · Earnings · Gov</span>
+          <span className="text-[10px] text-[#8b949e] hidden sm:inline">Today &amp; {nextDayText} · FOMC · Central banks · Data · Earnings · Gov</span>
         </div>
       </div>
 

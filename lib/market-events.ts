@@ -8,12 +8,19 @@
  *    and returns 403 on our plan, so these live here alongside FOMC.
  *  - Key government/legislative events (hardcoded)
  *  - Notable earnings (Finnhub earnings calendar, fetched by the route)
+ *  - Economic data releases (CPI, PCE, payrolls, GDP, China/Japan data …) and
+ *    central-bank news beyond the rate decisions themselves (Fed/BoJ speeches,
+ *    FOMC minutes, PBoC loan prime rate) from the Fair Economy weekly
+ *    calendar feed, fetched by the route. Rate decisions in that feed that
+ *    the hardcoded schedules don't know about (next year's meetings, RBNZ,
+ *    PBoC) are surfaced too, so the card keeps working after the schedules
+ *    go stale.
  *
  * The card shows today plus the next trading day ("Tomorrow", or "Mon" when
  * viewed on a Friday/Saturday).
  */
 
-export type MarketEventType = 'fomc' | 'centralbank' | 'gov' | 'earnings';
+export type MarketEventType = 'fomc' | 'centralbank' | 'data' | 'gov' | 'earnings';
 
 export interface MarketEvent {
   id: string;
@@ -22,6 +29,7 @@ export interface MarketEvent {
   label: string;      // display name
   sublabel?: string;  // e.g. "Q1 2026 · BMO"
   time?: string;      // human-readable time, for tooltip
+  sortTime?: string;  // "HH:MM" Eastern, for ordering within a type (feed-sourced only)
   daysUntil: number;  // 0 = today, 1 = tomorrow, 3 = Monday when viewed Friday
   dayLabel: string;   // "Today" | "Tomorrow" | "Mon" …
 }
@@ -32,6 +40,21 @@ export interface EarningsRow {
   quarter: number;
   symbol: string;
   year: number;
+}
+
+/**
+ * One row of the Fair Economy (ForexFactory) weekly calendar JSON
+ * (nfs.faireconomy.media/ff_calendar_thisweek.json). `date` is ISO-8601 in
+ * the feed's display timezone, which is New York, so its date and clock
+ * parts are already US Eastern.
+ */
+export interface CalendarRow {
+  title: string;
+  country: string;   // currency code: USD, EUR, JPY, CNY, …
+  date: string;      // e.g. "2026-12-23T08:30:00-05:00"
+  impact: string;    // 'High' | 'Medium' | 'Low' | 'Holiday'
+  forecast?: string;
+  previous?: string;
 }
 
 // Known major tickers worth highlighting
@@ -197,22 +220,242 @@ export function dayLabelFor(today: string, date: string): string {
 }
 
 // ---------------------------------------------------------------------------
+// Economic calendar feed (Fair Economy / ForexFactory weekly JSON)
+// ---------------------------------------------------------------------------
+
+interface CalendarCountry {
+  /** Prefix for data labels, e.g. "China CPI y/y". Empty for the US. */
+  prefix: string;
+  /** Short central-bank code matching CENTRAL_BANK_DATES / FOMC ids. */
+  bank: string;
+  /** Rows that make up a rate decision (statement, rate, projections, presser). */
+  rate: RegExp;
+  /** Other central-bank news: speeches, minutes, reports. */
+  bankNews: RegExp;
+  /** Data releases to show regardless of the feed's impact rating. */
+  data: RegExp | null;
+}
+
+const US_DATA = /\bCPI\b|\bPCE\b|\bPPI\b|Non-?Farm|Unemployment Rate|Average Hourly Earnings|\bGDP\b|Retail Sales|\bISM\b|JOLTS|Consumer Confidence|Consumer Sentiment|Unemployment Claims/i;
+
+/**
+ * Countries we surface. Rate decisions are always shown (deduped against the
+ * hardcoded schedules). Other central-bank news needs Medium/High impact so
+ * the strip isn't flooded with minor speeches. Data releases show when the
+ * feed rates them High, or when they match the country's `data` list — the
+ * feed rates most China and Japan releases Low even when US traders watch them.
+ */
+const CALENDAR_COUNTRIES: Record<string, CalendarCountry> = {
+  USD: {
+    prefix: '',
+    bank: 'Fed',
+    rate: /Federal Funds Rate|FOMC Statement|FOMC Economic Projections|FOMC Press Conference/i,
+    bankNews: /FOMC|Fed Chair|Fed Vice Chair|Federal Reserve/i,
+    data: US_DATA,
+  },
+  JPY: {
+    prefix: 'Japan',
+    bank: 'BoJ',
+    rate: /BOJ Policy Rate|Monetary Policy Statement|BOJ Press Conference|BOJ Outlook Report/i,
+    bankNews: /\bBOJ\b|Monetary Policy/i,
+    data: /\bCPI\b|\bGDP\b|Tankan/i,
+  },
+  CNY: {
+    prefix: 'China',
+    bank: 'PBoC',
+    rate: /Loan Prime Rate|\bMLF\b/i,
+    bankNews: /\bPBOC\b/i,
+    data: /\bCPI\b|\bPPI\b|\bGDP\b|\bPMI\b|Trade Balance|Retail Sales|Industrial Production|New Loans/i,
+  },
+  EUR: {
+    prefix: 'Eurozone',
+    bank: 'ECB',
+    rate: /Main Refinancing Rate|Deposit Facility Rate|Marginal Lending Rate|Monetary Policy Statement|ECB Press Conference/i,
+    bankNews: /\bECB\b/i,
+    data: null,
+  },
+  GBP: {
+    prefix: 'UK',
+    bank: 'BoE',
+    rate: /Official Bank Rate|MPC .*Votes|Monetary Policy Summary|Monetary Policy Report|BOE Press Conference|Asset Purchase Facility/i,
+    bankNews: /\bBOE\b|\bMPC\b/i,
+    data: null,
+  },
+  CAD: {
+    prefix: 'Canada',
+    bank: 'BoC',
+    rate: /Overnight Rate|BOC Rate Statement|BOC Monetary Policy Report|BOC Press Conference/i,
+    bankNews: /\bBOC\b/i,
+    data: null,
+  },
+  CHF: {
+    prefix: 'Swiss',
+    bank: 'SNB',
+    rate: /SNB Policy Rate|SNB Monetary Policy Assessment|SNB Press Conference/i,
+    bankNews: /\bSNB\b/i,
+    data: null,
+  },
+  AUD: {
+    prefix: 'Australia',
+    bank: 'RBA',
+    rate: /Cash Rate|RBA Rate Statement|RBA Monetary Policy Statement|RBA Press Conference/i,
+    bankNews: /\bRBA\b/i,
+    data: null,
+  },
+  NZD: {
+    prefix: 'NZ',
+    bank: 'RBNZ',
+    rate: /Official Cash Rate|RBNZ Rate Statement|RBNZ Monetary Policy Statement|RBNZ Press Conference/i,
+    bankNews: /\bRBNZ\b/i,
+    data: null,
+  },
+};
+
+/** "2026-12-23T08:30:00-05:00" → "08:30"; the feed's clock is already Eastern. */
+export function calendarClock(isoDate: string): string {
+  return isoDate.slice(11, 16);
+}
+
+/** "08:30" → "8:30 AM ET". The feed uses 00:00 for all-day / tentative items. */
+export function formatCalendarTime(clock: string): string {
+  if (!/^\d{2}:\d{2}$/.test(clock) || clock === '00:00') return 'Time TBD';
+  const [h24, m] = clock.split(':').map(Number);
+  const suffix = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${suffix} ET`;
+}
+
+/** Feed titles spell banks in caps ("BOJ Gov Ueda Speaks"); match our codes. */
+function normalizeBankCaps(title: string): string {
+  return title
+    .replace(/\bBOJ\b/g, 'BoJ')
+    .replace(/\bBOE\b/g, 'BoE')
+    .replace(/\bBOC\b/g, 'BoC')
+    .replace(/\bPBOC\b/g, 'PBoC')
+    .replace(/^FOMC Meeting Minutes$/, 'FOMC Minutes');
+}
+
+function slug(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+function forecastSuffix(row: CalendarRow, long: boolean): string {
+  const parts: string[] = [];
+  if (row.forecast) parts.push(long ? `Forecast ${row.forecast}` : `F ${row.forecast}`);
+  if (row.previous) parts.push(long ? `Previous ${row.previous}` : `P ${row.previous}`);
+  return parts.length ? ` · ${parts.join(' · ')}` : '';
+}
+
+interface SelectCalendarInput {
+  rows: CalendarRow[];
+  days: Set<string>;
+  /** Ids already emitted from the hardcoded schedules, for dedupe. */
+  seen: Set<string>;
+  meta: (date: string) => { daysUntil: number; dayLabel: string };
+}
+
+/**
+ * Turn raw feed rows into MarketEvents for the days in view. Mutates `seen`
+ * so a rate decision's several rows (rate, statement, presser) collapse into
+ * one chip and never duplicate a hardcoded entry.
+ */
+function selectCalendarEvents({ rows, days, seen, meta }: SelectCalendarInput): MarketEvent[] {
+  const out: MarketEvent[] = [];
+
+  for (const row of rows) {
+    const cfg = CALENDAR_COUNTRIES[row.country];
+    if (!cfg) continue;
+    if (row.impact === 'Holiday') continue;
+    const date = row.date.slice(0, 10);
+    if (!days.has(date)) continue;
+
+    const title = row.title.trim();
+    const clock = calendarClock(row.date);
+    const timeLabel = formatCalendarTime(clock);
+    const isUS = row.country === 'USD';
+    const high = row.impact === 'High';
+    const mediumPlus = high || row.impact === 'Medium';
+
+    // 1. Rate decision rows → one chip per bank per day
+    if (cfg.rate.test(title)) {
+      const id = isUS ? `fomc-${date}` : `cb-${cfg.bank.toLowerCase()}-${date}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        id,
+        type: isUS ? 'fomc' : 'centralbank',
+        date,
+        label: isUS ? 'FOMC Rate Decision' : `${cfg.bank} Rate Decision`,
+        sublabel: `${timeLabel}${row.forecast ? ` · F ${row.forecast}` : ''}`,
+        time: `${timeLabel}${forecastSuffix(row, true)}`,
+        sortTime: clock,
+        ...meta(date),
+      });
+      continue;
+    }
+
+    // 2. Data releases → High impact, or on the country's watch list
+    const isData = high || (cfg.data?.test(title) ?? false);
+    const isBankNews = cfg.bankNews.test(title);
+    if (isData && !(isBankNews && /Speaks|Minutes|Testif|Report|Summary|Opinions/i.test(title))) {
+      const id = `data-${row.country.toLowerCase()}-${slug(title)}-${date}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const label = cfg.prefix ? `${cfg.prefix} ${normalizeBankCaps(title)}` : normalizeBankCaps(title);
+      out.push({
+        id,
+        type: 'data',
+        date,
+        label,
+        sublabel: `${timeLabel}${forecastSuffix(row, false)}`,
+        time: `${timeLabel}${forecastSuffix(row, true)}`,
+        sortTime: clock,
+        ...meta(date),
+      });
+      continue;
+    }
+
+    // 3. Other central-bank news (speeches, minutes, reports) → Medium/High only
+    if (isBankNews && mediumPlus) {
+      const id = `cb-${cfg.bank.toLowerCase()}-${slug(title)}-${date}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        id,
+        type: isUS ? 'fomc' : 'centralbank',
+        date,
+        label: normalizeBankCaps(title),
+        sublabel: timeLabel,
+        time: `${cfg.bank === 'Fed' ? 'Federal Reserve' : cfg.bank} · ${timeLabel}`,
+        sortTime: clock,
+        ...meta(date),
+      });
+    }
+  }
+
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Selection
 // ---------------------------------------------------------------------------
 
-const TYPE_PRIORITY: Record<MarketEventType, number> = { fomc: 0, centralbank: 1, gov: 2, earnings: 3 };
+const TYPE_PRIORITY: Record<MarketEventType, number> = { fomc: 0, centralbank: 1, data: 2, gov: 3, earnings: 4 };
 
 export interface BuildMarketEventsInput {
   today: string;
   nextDay: string;
   earnings: EarningsRow[];
+  /** Economic calendar rows; optional so the card degrades to the hardcoded schedules. */
+  calendar?: CalendarRow[];
 }
 
 /**
- * Assemble the events for `today` and `nextDay`, ordered today-first and
- * then by type priority (FOMC > central banks > gov > earnings).
+ * Assemble the events for `today` and `nextDay`, ordered today-first, then by
+ * type priority (FOMC > central banks > data > gov > earnings), then by clock
+ * time within a type (schedule-sourced entries, which carry no clock, lead).
  */
-export function buildMarketEvents({ today, nextDay, earnings }: BuildMarketEventsInput): MarketEvent[] {
+export function buildMarketEvents({ today, nextDay, earnings, calendar = [] }: BuildMarketEventsInput): MarketEvent[] {
   const days = new Set([today, nextDay]);
   const meta = (date: string) => ({ daysUntil: daysBetween(today, date), dayLabel: dayLabelFor(today, date) });
   const events: MarketEvent[] = [];
@@ -275,6 +518,13 @@ export function buildMarketEvents({ today, nextDay, earnings }: BuildMarketEvent
     });
   }
 
-  events.sort((a, b) => a.daysUntil - b.daysUntil || TYPE_PRIORITY[a.type] - TYPE_PRIORITY[b.type]);
+  const seen = new Set(events.map((e) => e.id));
+  events.push(...selectCalendarEvents({ rows: calendar, days, seen, meta }));
+
+  events.sort((a, b) =>
+    a.daysUntil - b.daysUntil
+    || TYPE_PRIORITY[a.type] - TYPE_PRIORITY[b.type]
+    || (a.sortTime ?? '').localeCompare(b.sortTime ?? ''),
+  );
   return events;
 }
