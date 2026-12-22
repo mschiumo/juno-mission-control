@@ -6,7 +6,9 @@ import {
   dayLabelFor,
   daysBetween,
   FOMC_DATES,
+  formatCalendarTime,
   nextSessionDay,
+  type CalendarRow,
 } from '@/lib/market-events';
 
 describe('date helpers', () => {
@@ -102,5 +104,135 @@ describe('buildMarketEvents', () => {
     expect(events).toHaveLength(1);
     expect(events[0].dayLabel).toBe('Mon');
     expect(events[0].daysUntil).toBe(3);
+  });
+});
+
+describe('economic calendar feed', () => {
+  const row = (
+    title: string,
+    country: string,
+    date: string,
+    impact: string,
+    extra: Partial<CalendarRow> = {},
+  ): CalendarRow => ({ title, country, date, impact, ...extra });
+
+  it('formats the feed clock as Eastern 12-hour time', () => {
+    expect(formatCalendarTime('08:30')).toBe('8:30 AM ET');
+    expect(formatCalendarTime('14:00')).toBe('2:00 PM ET');
+    expect(formatCalendarTime('00:00')).toBe('Time TBD');
+    expect(formatCalendarTime('12:05')).toBe('12:05 PM ET');
+  });
+
+  it('surfaces US data releases by impact or watch list and drops the noise', () => {
+    const calendar = [
+      row('Core PCE Price Index m/m', 'USD', '2026-12-23T08:30:00-05:00', 'High', { forecast: '0.2%', previous: '0.3%' }),
+      row('Final GDP q/q', 'USD', '2026-12-23T08:30:00-05:00', 'High', { forecast: '4.3%', previous: '4.3%' }),
+      row('Unemployment Claims', 'USD', '2026-12-24T08:30:00-05:00', 'Low', { forecast: '190K', previous: '181K' }),
+      row('Personal Spending m/m', 'USD', '2026-12-23T08:30:00-05:00', 'Low'),
+      row('Crude Oil Inventories', 'USD', '2026-12-23T10:30:00-05:00', 'Medium'),
+      row('Bank Holiday', 'USD', '2026-12-25T08:00:00-05:00', 'Holiday'),
+      row('CB Consumer Confidence', 'USD', '2026-12-22T10:00:00-05:00', 'Medium'), // yesterday
+    ];
+    const events = buildMarketEvents({ today: '2026-12-23', nextDay: '2026-12-24', earnings: [], calendar });
+    expect(events.map((e) => [e.id, e.dayLabel])).toEqual([
+      ['data-usd-core-pce-price-index-m-m-2026-12-23', 'Today'],
+      ['data-usd-final-gdp-q-q-2026-12-23', 'Today'],
+      ['data-usd-unemployment-claims-2026-12-24', 'Tomorrow'],
+    ]);
+    expect(events[0].type).toBe('data');
+    expect(events[0].label).toBe('Core PCE Price Index m/m');
+    expect(events[0].sublabel).toBe('8:30 AM ET · F 0.2% · P 0.3%');
+    expect(events[0].time).toBe('8:30 AM ET · Forecast 0.2% · Previous 0.3%');
+  });
+
+  it('prefixes foreign data with the country and keeps China/Japan watch-list items rated Low', () => {
+    const calendar = [
+      row('CPI y/y', 'CNY', '2026-11-09T20:30:00-05:00', 'Low', { forecast: '0.2%', previous: '0.1%' }),
+      row('Foreign Direct Investment ytd/y', 'CNY', '2026-11-09T02:02:00-05:00', 'Low'),
+      row('Tokyo Core CPI y/y', 'JPY', '2026-11-09T18:30:00-05:00', 'Medium', { forecast: '3.2%' }),
+      row('Housing Starts y/y', 'JPY', '2026-11-10T00:00:00-05:00', 'Low'),
+      row('GDP m/m', 'CAD', '2026-11-10T08:30:00-05:00', 'High'),
+      row('NHPI m/m', 'CAD', '2026-11-10T08:30:00-05:00', 'Low'),
+      row('Something', 'ZAR', '2026-11-10T08:30:00-05:00', 'High'), // country not tracked
+    ];
+    const events = buildMarketEvents({ today: '2026-11-09', nextDay: '2026-11-10', earnings: [], calendar });
+    expect(events.map((e) => e.label)).toEqual(['Japan Tokyo Core CPI y/y', 'China CPI y/y', 'Canada GDP m/m']);
+    expect(events[1].sublabel).toBe('8:30 PM ET · F 0.2% · P 0.1%');
+    expect(events[1].country).toBe('CNY');
+  });
+
+  it('collapses a rate decision into one chip and never duplicates the hardcoded schedule', () => {
+    // 2026-12-18 BoJ is hardcoded; the feed also carries the PBoC LPR (not hardcoded)
+    const calendar = [
+      row('BOJ Policy Rate', 'JPY', '2026-12-18T22:30:00-05:00', 'High', { forecast: '0.75%' }),
+      row('Monetary Policy Statement', 'JPY', '2026-12-18T22:30:00-05:00', 'High'),
+      row('BOJ Press Conference', 'JPY', '2026-12-18T01:30:00-05:00', 'High'),
+      row('1-y Loan Prime Rate', 'CNY', '2026-12-21T20:00:00-05:00', 'Low', { forecast: '3.00%', previous: '3.00%' }),
+      row('5-y Loan Prime Rate', 'CNY', '2026-12-21T20:00:00-05:00', 'Low', { forecast: '3.50%', previous: '3.50%' }),
+    ];
+    const events = buildMarketEvents({ today: '2026-12-18', nextDay: '2026-12-21', earnings: [], calendar });
+    expect(events.map((e) => [e.id, e.label, e.sublabel])).toEqual([
+      ['cb-boj-2026-12-18', 'BoJ Rate Decision', 'Overnight ET'],
+      ['cb-pboc-2026-12-21', 'PBoC Rate Decision', '8:00 PM ET · F 3.00%'],
+    ]);
+    expect(events[1].type).toBe('centralbank');
+  });
+
+  it('fills in rate decisions the hardcoded schedules do not know about', () => {
+    // A 2027 FOMC meeting and an RBNZ decision: neither is in the static tables
+    const calendar = [
+      row('Federal Funds Rate', 'USD', '2027-01-27T14:00:00-05:00', 'High', { forecast: '3.50%' }),
+      row('FOMC Statement', 'USD', '2027-01-27T14:00:00-05:00', 'High'),
+      row('FOMC Press Conference', 'USD', '2027-01-27T14:30:00-05:00', 'High'),
+      row('Official Cash Rate', 'NZD', '2027-01-27T20:00:00-05:00', 'High'),
+    ];
+    const events = buildMarketEvents({ today: '2027-01-27', nextDay: '2027-01-28', earnings: [], calendar });
+    expect(events.map((e) => [e.id, e.type, e.label])).toEqual([
+      ['fomc-2027-01-27', 'fomc', 'FOMC Rate Decision'],
+      ['cb-rbnz-2027-01-27', 'centralbank', 'RBNZ Rate Decision'],
+    ]);
+    expect(events[0].sublabel).toBe('2:00 PM ET · F 3.50%');
+  });
+
+  it('shows Medium/High central-bank news, skips Low-impact speeches, and orders by time within a type', () => {
+    const calendar = [
+      row('BOJ Gov Ueda Speaks', 'JPY', '2026-12-23T20:05:00-05:00', 'High'),
+      row('Monetary Policy Meeting Minutes', 'JPY', '2026-12-22T18:50:00-05:00', 'Low'),
+      row('FOMC Meeting Minutes', 'USD', '2026-12-23T14:00:00-05:00', 'Medium'),
+      row('FOMC Member Waller Speaks', 'USD', '2026-12-23T09:00:00-05:00', 'Low'),
+      row('Fed Chair Powell Speaks', 'USD', '2026-12-23T10:00:00-05:00', 'High'),
+      row('BOC Summary of Deliberations', 'CAD', '2026-12-23T13:30:00-05:00', 'Low'),
+      row('Core PCE Price Index m/m', 'USD', '2026-12-23T08:30:00-05:00', 'High'),
+    ];
+    const events = buildMarketEvents({ today: '2026-12-23', nextDay: '2026-12-24', earnings: [], calendar });
+    expect(events.map((e) => [e.type, e.label])).toEqual([
+      ['fomc', 'Fed Chair Powell Speaks'],
+      ['fomc', 'FOMC Minutes'],
+      ['centralbank', 'BoJ Gov Ueda Speaks'],
+      ['data', 'Core PCE Price Index m/m'],
+    ]);
+    expect(events[1].sublabel).toBe('2:00 PM ET');
+    expect(events[2].time).toBe('BoJ · 8:05 PM ET');
+  });
+
+  it('puts US data ahead of foreign data released at the same minute', () => {
+    const calendar = [
+      row('GDP m/m', 'CAD', '2026-12-23T08:30:00-05:00', 'High'),
+      row('Core PCE Price Index m/m', 'USD', '2026-12-23T08:30:00-05:00', 'High'),
+      row('Unemployment Claims', 'USD', '2026-12-23T08:30:00-05:00', 'Low'),
+      row('CPI y/y', 'CNY', '2026-12-23T07:00:00-05:00', 'Low'),
+    ];
+    const events = buildMarketEvents({ today: '2026-12-23', nextDay: '2026-12-24', earnings: [], calendar });
+    expect(events.map((e) => e.label)).toEqual([
+      'China CPI y/y',
+      'Core PCE Price Index m/m',
+      'Unemployment Claims',
+      'Canada GDP m/m',
+    ]);
+  });
+
+  it('keeps working with no calendar rows', () => {
+    const events = buildMarketEvents({ today: '2026-09-17', nextDay: '2026-09-18', earnings: [] });
+    expect(events.map((e) => e.id)).toEqual(['cb-boe-2026-09-17', 'cb-boj-2026-09-18']);
   });
 });
