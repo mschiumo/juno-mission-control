@@ -1,6 +1,7 @@
 'use client';
 
-import { Fragment, useState, useEffect } from 'react';
+import { Fragment, useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { CalendarDays, RefreshCw, TrendingUp, Landmark, Scale, Globe, BarChart3 } from 'lucide-react';
 import type { MarketEvent } from '@/app/api/market-events/route';
 
@@ -41,6 +42,123 @@ const TYPE_CONFIG = {
     icon: Scale,
   },
 };
+
+type ChipConfig = (typeof TYPE_CONFIG)[keyof typeof TYPE_CONFIG];
+
+const TOOLTIP_WIDTH = 272;
+
+/**
+ * One event chip plus its explainer tooltip. The bubble is portaled to
+ * <body> and positioned from the chip's viewport rect: the strip scrolls
+ * horizontally (overflow-x-auto would clip an absolute bubble) and the page's
+ * fade-up transform would offset a fixed one rendered in place. The native
+ * `title` attribute is not used because it doesn't render reliably here.
+ * Hover/focus on desktop, tap to toggle on touch.
+ */
+function EventChip({
+  event,
+  cfg,
+  Icon,
+  isNextDay,
+}: {
+  event: MarketEvent;
+  cfg: ChipConfig;
+  Icon: ChipConfig['icon'];
+  isNextDay: boolean;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [anchor, setAnchor] = useState<{ top: number; left: number; below: boolean } | null>(null);
+
+  const open = () => {
+    const r = ref.current?.getBoundingClientRect();
+    if (!r) return;
+    // Keep the bubble on-screen horizontally; open below unless there's no room
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - TOOLTIP_WIDTH - 8));
+    const below = r.bottom + 140 < window.innerHeight;
+    setAnchor({ top: below ? r.bottom + 6 : r.top - 6, left, below });
+  };
+  const close = () => setAnchor(null);
+
+  useEffect(() => {
+    if (!anchor) return;
+    const onAway = (e: Event) => {
+      if (ref.current && e.target instanceof Node && ref.current.contains(e.target)) return;
+      close();
+    };
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    document.addEventListener('pointerdown', onAway);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+      document.removeEventListener('pointerdown', onAway);
+    };
+  }, [anchor]);
+
+  const meta = [event.dayLabel, event.time ?? event.sublabel].filter(Boolean).join(' · ');
+
+  return (
+    <div
+      ref={ref}
+      tabIndex={0}
+      aria-label={`${event.label}. ${event.description}`}
+      onMouseEnter={open}
+      onMouseLeave={close}
+      onFocus={open}
+      onBlur={close}
+      onClick={() => (anchor ? close() : open())}
+      className={`w-44 flex-shrink-0 flex flex-col gap-1 px-3 py-2 rounded-lg border cursor-default outline-none focus-visible:ring-1 focus-visible:ring-[#F97316]/60 ${cfg.bg} ${cfg.border} ${isNextDay ? 'border-dashed' : ''}`}
+    >
+      {/* Type badge */}
+      <div className="flex items-center gap-1.5">
+        <Icon className={`w-3 h-3 ${cfg.text}`} />
+        <span className={`text-[9px] font-semibold uppercase tracking-wide truncate ${cfg.text}`}>
+          {cfg.label}
+        </span>
+      </div>
+
+      {/* Event name */}
+      <span className="text-xs font-semibold text-white leading-tight truncate">
+        {event.label}
+      </span>
+
+      {/* Sublabel or time + day pill for next-session events */}
+      <div className="flex items-center gap-1.5 min-w-0">
+        <span className="text-[9px] text-[#8b949e] truncate">
+          {event.sublabel ?? event.time ?? ''}
+        </span>
+        {isNextDay && (
+          <span className="ml-auto flex-shrink-0 text-[8px] font-semibold uppercase tracking-wide text-[#8b949e] bg-[#30363d]/70 px-1 py-px rounded">
+            {event.dayLabel}
+          </span>
+        )}
+      </div>
+
+      {anchor &&
+        createPortal(
+          <div
+            role="tooltip"
+            data-testid="market-event-tooltip"
+            className="pointer-events-none fixed z-50 rounded-lg border border-[#30363d] bg-[#1c2128] px-3 py-2.5 shadow-xl shadow-black/60"
+            style={{
+              top: anchor.top,
+              left: anchor.left,
+              width: TOOLTIP_WIDTH,
+              transform: anchor.below ? undefined : 'translateY(-100%)',
+            }}
+          >
+            <div className="flex items-center gap-1.5 mb-1">
+              <Icon className={`w-3 h-3 ${cfg.text}`} />
+              <span className="text-[11px] font-semibold text-white leading-tight">{event.label}</span>
+            </div>
+            {meta && <div className="text-[10px] text-[#8b949e] mb-1.5">{meta}</div>}
+            <p className="text-[11px] leading-snug text-[#c9d1d9]">{event.description}</p>
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
 
 export default function MarketEventsCard() {
   const [events, setEvents] = useState<MarketEvent[]>([]);
@@ -104,35 +222,7 @@ export default function MarketEventsCard() {
               return (
                 <Fragment key={event.id}>
                   {startsNextDay && <div className="w-px flex-shrink-0 self-stretch bg-[#30363d]" aria-hidden />}
-                <div
-                  title={`${event.dayLabel} · ${event.label}${event.time ? ` · ${event.time}` : ''}`}
-                  className={`w-44 flex-shrink-0 flex flex-col gap-1 px-3 py-2 rounded-lg border cursor-default ${cfg.bg} ${cfg.border} ${isNextDay ? 'border-dashed' : ''}`}
-                >
-                  {/* Type badge */}
-                  <div className="flex items-center gap-1.5">
-                    <Icon className={`w-3 h-3 ${cfg.text}`} />
-                    <span className={`text-[9px] font-semibold uppercase tracking-wide truncate ${cfg.text}`}>
-                      {cfg.label}
-                    </span>
-                  </div>
-
-                  {/* Event name */}
-                  <span className="text-xs font-semibold text-white leading-tight truncate">
-                    {event.label}
-                  </span>
-
-                  {/* Sublabel or time + day pill for next-session events */}
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-[9px] text-[#8b949e] truncate">
-                      {event.sublabel ?? event.time ?? ''}
-                    </span>
-                    {isNextDay && (
-                      <span className="ml-auto flex-shrink-0 text-[8px] font-semibold uppercase tracking-wide text-[#8b949e] bg-[#30363d]/70 px-1 py-px rounded">
-                        {event.dayLabel}
-                      </span>
-                    )}
-                  </div>
-                </div>
+                  <EventChip event={event} cfg={cfg} Icon={Icon} isNextDay={isNextDay} />
                 </Fragment>
               );
             })}

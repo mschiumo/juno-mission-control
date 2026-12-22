@@ -20,6 +20,8 @@
  * viewed on a Friday/Saturday).
  */
 
+import { explainMarketEvent } from '@/lib/market-events-explainers';
+
 export type MarketEventType = 'fomc' | 'centralbank' | 'data' | 'gov' | 'earnings';
 
 export interface MarketEvent {
@@ -29,6 +31,7 @@ export interface MarketEvent {
   label: string;      // display name
   sublabel?: string;  // e.g. "Q1 2026 · BMO"
   time?: string;      // human-readable time, for tooltip
+  description: string; // one or two sentences: what it is and why it matters
   sortTime?: string;  // "HH:MM" Eastern, for ordering within a type (feed-sourced only)
   country?: string;   // currency code of the feed row (USD, CNY, …); US leads on a time tie
   daysUntil: number;  // 0 = today, 1 = tomorrow, 3 = Monday when viewed Friday
@@ -71,11 +74,11 @@ export const NOTABLE_TICKERS = new Set([
 
 // Key government/legislative events with direct market impact
 // Update as new dates are confirmed. Keep to only the most consequential items.
-export const GOV_EVENTS: { date: string; label: string; sublabel: string; time?: string }[] = [
-  { date: '2025-05-06', label: 'CLARITY Act', sublabel: 'Senate vote · Crypto regulation', time: 'Senate floor session' },
-  { date: '2025-07-15', label: 'Stablecoin Bill', sublabel: 'Senate floor vote', time: 'Senate floor session' },
-  { date: '2026-01-15', label: 'Debt Ceiling', sublabel: 'Treasury X-date estimate', time: 'All day' },
-  { date: '2026-04-15', label: 'Tax Deadline', sublabel: 'IRS · market liquidity impact', time: 'All day' },
+export const GOV_EVENTS: { date: string; label: string; sublabel: string; time?: string; description: string }[] = [
+  { date: '2025-05-06', label: 'CLARITY Act', sublabel: 'Senate vote · Crypto regulation', time: 'Senate floor session', description: 'Senate vote on the CLARITY Act, which sets out which US regulator oversees which digital assets. Passage is a tailwind for crypto and crypto-linked stocks.' },
+  { date: '2025-07-15', label: 'Stablecoin Bill', sublabel: 'Senate floor vote', time: 'Senate floor session', description: 'Senate floor vote on federal rules for dollar-backed stablecoins. Clear rules are read as bullish for crypto infrastructure names.' },
+  { date: '2026-01-15', label: 'Debt Ceiling', sublabel: 'Treasury X-date estimate', time: 'All day', description: "Treasury's estimated date for running out of borrowing room under the debt ceiling. Brinkmanship around it lifts volatility and short-term bill yields." },
+  { date: '2026-04-15', label: 'Tax Deadline', sublabel: 'IRS · market liquidity impact', time: 'All day', description: 'US individual tax deadline. Tax payments drain cash from money markets and brokerage accounts, which can thin liquidity for a few sessions.' },
 ];
 
 // FOMC rate decision dates — second day of each 2-day meeting
@@ -389,6 +392,12 @@ function selectCalendarEvents({ rows, days, seen, meta }: SelectCalendarInput): 
         label: isUS ? 'FOMC Rate Decision' : `${cfg.bank} Rate Decision`,
         sublabel: `${timeLabel}${row.forecast ? ` · F ${row.forecast}` : ''}`,
         time: `${timeLabel}${forecastSuffix(row, true)}`,
+        description: explainMarketEvent({
+          type: isUS ? 'fomc' : 'centralbank',
+          title: `${cfg.bank} Rate Decision`,
+          country: row.country,
+          bank: cfg.bank,
+        }),
         sortTime: clock,
         country: row.country,
         ...meta(date),
@@ -411,6 +420,7 @@ function selectCalendarEvents({ rows, days, seen, meta }: SelectCalendarInput): 
         label,
         sublabel: `${timeLabel}${forecastSuffix(row, false)}`,
         time: `${timeLabel}${forecastSuffix(row, true)}`,
+        description: explainMarketEvent({ type: 'data', title, country: row.country }),
         sortTime: clock,
         country: row.country,
         ...meta(date),
@@ -430,6 +440,12 @@ function selectCalendarEvents({ rows, days, seen, meta }: SelectCalendarInput): 
         label: normalizeBankCaps(title),
         sublabel: timeLabel,
         time: `${cfg.bank === 'Fed' ? 'Federal Reserve' : cfg.bank} · ${timeLabel}`,
+        description: explainMarketEvent({
+          type: isUS ? 'fomc' : 'centralbank',
+          title,
+          country: row.country,
+          bank: cfg.bank,
+        }),
         sortTime: clock,
         country: row.country,
         ...meta(date),
@@ -473,6 +489,7 @@ export function buildMarketEvents({ today, nextDay, earnings, calendar = [] }: B
       date: fomc.date,
       label: fomc.label,
       time: '2:00 PM ET',
+      description: explainMarketEvent({ type: 'fomc', title: fomc.label, bank: 'Fed' }),
       ...meta(fomc.date),
     });
   }
@@ -486,6 +503,7 @@ export function buildMarketEvents({ today, nextDay, earnings, calendar = [] }: B
       label: `${cb.bank} Rate Decision`,
       sublabel: cb.short,
       time: `${cb.name} · ${cb.time}`,
+      description: explainMarketEvent({ type: 'centralbank', title: `${cb.bank} Rate Decision`, bank: cb.bank }),
       ...meta(cb.date),
     });
   }
@@ -499,6 +517,7 @@ export function buildMarketEvents({ today, nextDay, earnings, calendar = [] }: B
       label: gov.label,
       sublabel: gov.sublabel,
       time: gov.time,
+      description: gov.description,
       ...meta(gov.date),
     });
   }
@@ -519,6 +538,7 @@ export function buildMarketEvents({ today, nextDay, earnings, calendar = [] }: B
       label: e.symbol,
       sublabel: `Q${e.quarter} ${e.year}${timing ? ` · ${timing}` : ''}`,
       time: timeLabel,
+      description: explainMarketEvent({ type: 'earnings', title: e.symbol }),
       ...meta(e.date),
     });
   }
