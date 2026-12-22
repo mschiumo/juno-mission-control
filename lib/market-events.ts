@@ -30,6 +30,7 @@ export interface MarketEvent {
   sublabel?: string;  // e.g. "Q1 2026 · BMO"
   time?: string;      // human-readable time, for tooltip
   sortTime?: string;  // "HH:MM" Eastern, for ordering within a type (feed-sourced only)
+  country?: string;   // currency code of the feed row (USD, CNY, …); US leads on a time tie
   daysUntil: number;  // 0 = today, 1 = tomorrow, 3 = Monday when viewed Friday
   dayLabel: string;   // "Today" | "Tomorrow" | "Mon" …
 }
@@ -389,6 +390,7 @@ function selectCalendarEvents({ rows, days, seen, meta }: SelectCalendarInput): 
         sublabel: `${timeLabel}${row.forecast ? ` · F ${row.forecast}` : ''}`,
         time: `${timeLabel}${forecastSuffix(row, true)}`,
         sortTime: clock,
+        country: row.country,
         ...meta(date),
       });
       continue;
@@ -410,6 +412,7 @@ function selectCalendarEvents({ rows, days, seen, meta }: SelectCalendarInput): 
         sublabel: `${timeLabel}${forecastSuffix(row, false)}`,
         time: `${timeLabel}${forecastSuffix(row, true)}`,
         sortTime: clock,
+        country: row.country,
         ...meta(date),
       });
       continue;
@@ -428,6 +431,7 @@ function selectCalendarEvents({ rows, days, seen, meta }: SelectCalendarInput): 
         sublabel: timeLabel,
         time: `${cfg.bank === 'Fed' ? 'Federal Reserve' : cfg.bank} · ${timeLabel}`,
         sortTime: clock,
+        country: row.country,
         ...meta(date),
       });
     }
@@ -453,7 +457,8 @@ export interface BuildMarketEventsInput {
 /**
  * Assemble the events for `today` and `nextDay`, ordered today-first, then by
  * type priority (FOMC > central banks > data > gov > earnings), then by clock
- * time within a type (schedule-sourced entries, which carry no clock, lead).
+ * time within a type (schedule-sourced entries, which carry no clock, lead),
+ * with US releases ahead of foreign ones at the same minute.
  */
 export function buildMarketEvents({ today, nextDay, earnings, calendar = [] }: BuildMarketEventsInput): MarketEvent[] {
   const days = new Set([today, nextDay]);
@@ -524,7 +529,8 @@ export function buildMarketEvents({ today, nextDay, earnings, calendar = [] }: B
   events.sort((a, b) =>
     a.daysUntil - b.daysUntil
     || TYPE_PRIORITY[a.type] - TYPE_PRIORITY[b.type]
-    || (a.sortTime ?? '').localeCompare(b.sortTime ?? ''),
+    || (a.sortTime ?? '').localeCompare(b.sortTime ?? '')
+    || Number(a.country !== 'USD') - Number(b.country !== 'USD'),
   );
   return events;
 }

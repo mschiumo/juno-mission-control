@@ -158,6 +158,7 @@ describe('economic calendar feed', () => {
     const events = buildMarketEvents({ today: '2026-11-09', nextDay: '2026-11-10', earnings: [], calendar });
     expect(events.map((e) => e.label)).toEqual(['Japan Tokyo Core CPI y/y', 'China CPI y/y', 'Canada GDP m/m']);
     expect(events[1].sublabel).toBe('8:30 PM ET · F 0.2% · P 0.1%');
+    expect(events[1].country).toBe('CNY');
   });
 
   it('collapses a rate decision into one chip and never duplicates the hardcoded schedule', () => {
@@ -212,6 +213,22 @@ describe('economic calendar feed', () => {
     ]);
     expect(events[1].sublabel).toBe('2:00 PM ET');
     expect(events[2].time).toBe('BoJ · 8:05 PM ET');
+  });
+
+  it('puts US data ahead of foreign data released at the same minute', () => {
+    const calendar = [
+      row('GDP m/m', 'CAD', '2026-12-23T08:30:00-05:00', 'High'),
+      row('Core PCE Price Index m/m', 'USD', '2026-12-23T08:30:00-05:00', 'High'),
+      row('Unemployment Claims', 'USD', '2026-12-23T08:30:00-05:00', 'Low'),
+      row('CPI y/y', 'CNY', '2026-12-23T07:00:00-05:00', 'Low'),
+    ];
+    const events = buildMarketEvents({ today: '2026-12-23', nextDay: '2026-12-24', earnings: [], calendar });
+    expect(events.map((e) => e.label)).toEqual([
+      'China CPI y/y',
+      'Core PCE Price Index m/m',
+      'Unemployment Claims',
+      'Canada GDP m/m',
+    ]);
   });
 
   it('keeps working with no calendar rows', () => {
