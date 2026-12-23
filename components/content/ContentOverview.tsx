@@ -5,11 +5,14 @@ import { CONTENT_PLATFORMS, PLATFORM_BY_ID, type ContentPlatform, type ContentPl
 import { MetricTile, Panel, Placeholder, PlatformIcon, StatusPill, WireframeBadge } from './wireframe';
 import { formatCompact, pctChange, rankInstagramMedia } from '@/lib/content/instagram-metrics';
 import { pageTitle, rankMjswritesPages } from '@/lib/content/mjswrites-metrics';
+import { rankThreadsMedia, threadTitle } from '@/lib/content/threads-metrics';
 import type { InstagramMetricsPayload } from './use-instagram';
 import type { MjswritesMetricsPayload } from './use-mjswrites';
+import type { ThreadsMetricsPayload } from './use-threads';
 import InstagramReachChart, { InstagramChartLegend } from './InstagramReachChart';
 import { ChartLegend, DailyAreaChart, LiveTile, PlatformStripHeader } from './live';
 import { ANALYTICS_MJSWRITES_HREF, MJSWRITES_SERIES, mjswritesRows } from './MjswritesOverview';
+import { THREADS_EMPTY_NOTE, THREADS_SERIES, threadsRows } from './ThreadsOverview';
 
 /**
  * Overview — reach at a glance, scoped to one platform or all of them.
@@ -23,20 +26,24 @@ export default function ContentOverview({
   scope,
   instagram,
   mjswrites,
+  threads,
 }: {
   scope: ContentPlatformId | 'all';
   instagram?: InstagramMetricsPayload | null;
   mjswrites?: MjswritesMetricsPayload | null;
+  threads?: ThreadsMetricsPayload | null;
 }) {
   const ig = instagram?.connected && instagram.summary ? instagram.summary : null;
+  const th = threads?.connected && threads.summary ? threads.summary : null;
   const mw = mjswrites?.tracked ? mjswrites.summary : null;
   const platforms: ContentPlatform[] =
     scope === 'all' ? CONTENT_PLATFORMS.filter((p) => p.status !== 'deferred') : CONTENT_PLATFORMS.filter((p) => p.id === scope);
   const single = platforms.length === 1 ? platforms[0] : null;
-  const liveCount = (ig ? 1 : 0) + (mw ? 1 : 0);
+  const liveCount = (ig ? 1 : 0) + (th ? 1 : 0) + (mw ? 1 : 0);
   const showLive = !single && liveCount > 0;
 
   const igDelta = ig ? pctChange(ig.views7d, ig.views7dPrev) : null;
+  const thDelta = th ? pctChange(th.views7d, th.views7dPrev) : null;
   const mwDelta = mw ? pctChange(mw.views7d, mw.views7dPrev) : null;
 
   return (
@@ -53,6 +60,17 @@ export default function ContentOverview({
                 <LiveTile platform="instagram" label="Views · 7d" value={formatCompact(ig.views7d)} delta={igDelta} deltaLabel="vs prior 7d" />
                 <LiveTile platform="instagram" label="Reach · 7d" value={formatCompact(ig.reach7d)} delta={pctChange(ig.reach7d, ig.reach7dPrev)} deltaLabel="vs prior 7d" />
                 <LiveTile platform="instagram" label="Clicks · 7d" value={formatCompact(ig.clicks7d)} delta={pctChange(ig.clicks7d, ig.clicks7dPrev)} deltaLabel="vs prior 7d" />
+              </div>
+            </div>
+          )}
+          {th && (
+            <div>
+              <PlatformStripHeader id="threads" note={`@${threads?.account?.username ?? ''}`} />
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
+                <LiveTile platform="threads" label="Followers" value={formatCompact(th.followers)} delta={th.followersDelta7d} deltaLabel="7d" absolute />
+                <LiveTile platform="threads" label="Profile views · 7d" value={formatCompact(th.views7d)} delta={thDelta} deltaLabel="vs prior 7d" />
+                <LiveTile platform="threads" label="Interactions · 7d" value={formatCompact(th.interactions7d)} delta={pctChange(th.interactions7d, th.interactions7dPrev)} deltaLabel="likes + replies + reposts" />
+                <LiveTile platform="threads" label="Link clicks · 7d" value={formatCompact(th.clicks7d)} delta={pctChange(th.clicks7d, th.clicks7dPrev)} deltaLabel="vs prior 7d" />
               </div>
             </div>
           )}
@@ -92,6 +110,13 @@ export default function ContentOverview({
                   <PlatformStripHeader id="instagram" note="views · reach" />
                   <InstagramReachChart daily={instagram?.daily ?? []} height={liveCount > 1 ? 170 : 240} />
                   <InstagramChartLegend windowFrom={ig.window.from} windowTo={ig.window.to} />
+                </div>
+              )}
+              {th && (
+                <div>
+                  <PlatformStripHeader id="threads" note="profile views · interactions" />
+                  <DailyAreaChart rows={threadsRows(threads ?? null)} series={THREADS_SERIES} gradientPrefix="th-all" height={liveCount > 1 ? 170 : 240} emptyNote={THREADS_EMPTY_NOTE} />
+                  <ChartLegend series={THREADS_SERIES} windowFrom={th.window.from} windowTo={th.window.to} />
                 </div>
               )}
               {mw && (
@@ -152,6 +177,33 @@ export default function ContentOverview({
                       </li>
                     ))}
                   </ul>
+                </div>
+              )}
+              {th && (
+                <div>
+                  <PlatformStripHeader id="threads" />
+                  {(threads?.media.length ?? 0) === 0 ? (
+                    <p className="text-[11px] py-3 text-center" style={{ color: 'var(--text-tertiary)' }}>No posts synced yet.</p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {rankThreadsMedia(threads?.media ?? [], liveCount > 1 ? 3 : 5).map((m) => (
+                        <li key={m.id} className="flex items-center gap-3 p-2.5 rounded-lg" style={{ background: 'var(--surface-2)', border: '1px solid var(--border-subtle)' }}>
+                          <div className="w-10 h-10 rounded-md flex items-center justify-center flex-shrink-0" style={{ background: `${PLATFORM_BY_ID.threads.color}1f`, color: PLATFORM_BY_ID.threads.color }}>
+                            <PlatformIcon id="threads" className="w-4 h-4" />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs truncate" style={{ color: 'var(--text-primary)' }}>{threadTitle(m)}</p>
+                            <p className="text-[10.5px] truncate" style={{ color: 'var(--text-tertiary)' }}>
+                              {m.insights?.views !== undefined ? `${formatCompact(m.insights.views)} views · ` : ''}{formatCompact(m.insights?.likes)} likes · {formatCompact(m.insights?.replies)} replies
+                            </p>
+                          </div>
+                          <a href={m.permalink} target="_blank" rel="noopener noreferrer" className="p-1 rounded" style={{ color: 'var(--text-tertiary)' }} aria-label="Open on Threads">
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               )}
               {mw && (
@@ -220,9 +272,11 @@ export default function ContentOverview({
                 const row =
                   p.id === 'instagram' && ig
                     ? { status: 'Connected', audience: ig.followers, views: ig.views7d, clicks: ig.clicks7d, delta: igDelta, audienceHint: 'followers' }
-                    : p.id === 'mjswrites' && mw
-                      ? { status: 'Tracked · live', audience: mw.visitors7d, views: mw.views7d, clicks: mw.clicks7d, delta: mwDelta, audienceHint: 'visitors 7d' }
-                      : null;
+                    : p.id === 'threads' && th
+                      ? { status: 'Connected', audience: th.followers, views: th.views7d, clicks: th.clicks7d, delta: thDelta, audienceHint: 'followers' }
+                      : p.id === 'mjswrites' && mw
+                        ? { status: 'Tracked · live', audience: mw.visitors7d, views: mw.views7d, clicks: mw.clicks7d, delta: mwDelta, audienceHint: 'visitors 7d' }
+                        : null;
                 return (
                   <tr key={p.id} style={{ borderTop: '1px solid var(--border-subtle)' }}>
                     <td className="py-2.5 pr-4">

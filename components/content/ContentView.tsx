@@ -25,8 +25,10 @@ import ContentGenerator from './ContentGenerator';
 import ContentPlatforms from './ContentPlatforms';
 import InstagramOverview from './InstagramOverview';
 import MjswritesOverview from './MjswritesOverview';
+import ThreadsOverview from './ThreadsOverview';
 import { useInstagramMetrics } from './use-instagram';
 import { useMjswritesMetrics } from './use-mjswrites';
+import { useThreadsMetrics } from './use-threads';
 
 type ContentSubView = 'overview' | 'calendar' | 'ideas' | 'generator' | 'platforms';
 
@@ -53,7 +55,12 @@ export default function ContentView() {
   const instagram = useInstagramMetrics(30);
   // The blog's traffic, straight from the Analytics pipeline (nothing to connect).
   const mjswrites = useMjswritesMetrics(30);
-  const liveLabels = [instagram.data?.connected ? 'Instagram' : null, mjswrites.data?.tracked ? 'MJSWrites' : null].filter(Boolean) as string[];
+  const threads = useThreadsMetrics(30);
+  const liveLabels = [
+    instagram.data?.connected ? 'Instagram' : null,
+    threads.data?.connected ? 'Threads' : null,
+    mjswrites.data?.tracked ? 'MJSWrites' : null,
+  ].filter(Boolean) as string[];
 
   const update = useCallback(
     (patch: { view?: ContentSubView; platform?: ContentPlatformId | 'all' }) => {
@@ -120,13 +127,23 @@ export default function ContentView() {
       {view === 'overview' && scope === 'mjswrites' && (
         <MjswritesOverview metrics={mjswrites} fallback={<ContentOverview scope="mjswrites" />} />
       )}
-      {view === 'overview' && scope !== 'instagram' && scope !== 'mjswrites' && (
-        <ContentOverview scope={scope} instagram={instagram.data} mjswrites={mjswrites.data} />
+      {view === 'overview' && scope === 'threads' && (
+        <ThreadsOverview metrics={threads} fallback={<ContentOverview scope="threads" />} />
+      )}
+      {view === 'overview' && scope !== 'instagram' && scope !== 'mjswrites' && scope !== 'threads' && (
+        <ContentOverview scope={scope} instagram={instagram.data} mjswrites={mjswrites.data} threads={threads.data} />
       )}
       {view === 'calendar' && <ContentCalendar scope={scope} />}
       {view === 'ideas' && <ContentIdeas scope={scope} />}
       {view === 'generator' && <ContentGenerator scope={scope} />}
-      {view === 'platforms' && <ContentPlatforms scope={scope} onInstagramSynced={() => void instagram.refresh()} mjswrites={mjswrites.data} />}
+      {view === 'platforms' && (
+        <ContentPlatforms
+          scope={scope}
+          onInstagramSynced={() => void instagram.refresh()}
+          onThreadsSynced={() => void threads.refresh()}
+          mjswrites={mjswrites.data}
+        />
+      )}
     </div>
   );
 }
