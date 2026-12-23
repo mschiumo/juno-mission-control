@@ -3,13 +3,16 @@
 import { BarChart3, MousePointerClick, Eye, Users, ArrowUpRight } from 'lucide-react';
 import { CONTENT_PLATFORMS, type ContentPlatform, type ContentPlatformId } from '@/lib/content/platforms';
 import { MetricTile, Panel, Placeholder, PlatformIcon, StatusPill, WireframeBadge } from './wireframe';
+import { formatCompact, pctChange } from '@/lib/content/instagram-metrics';
+import type { InstagramMetricsPayload } from './use-instagram';
 
 /**
  * Overview — reach at a glance, scoped to one platform or all of them.
  * Every platform keeps its own numbers; "All" only stacks them side by side,
  * it never sums followers from different networks into one figure.
  */
-export default function ContentOverview({ scope }: { scope: ContentPlatformId | 'all' }) {
+export default function ContentOverview({ scope, instagram }: { scope: ContentPlatformId | 'all'; instagram?: InstagramMetricsPayload | null }) {
+  const ig = instagram?.connected && instagram.summary ? instagram.summary : null;
   const platforms: ContentPlatform[] =
     scope === 'all' ? CONTENT_PLATFORMS.filter((p) => p.status !== 'deferred') : CONTENT_PLATFORMS.filter((p) => p.id === scope);
   const single = platforms.length === 1 ? platforms[0] : null;
@@ -96,15 +99,45 @@ export default function ContentOverview({ scope }: { scope: ContentPlatformId | 
                       {p.label}
                     </span>
                   </td>
-                  <td className="py-2.5 pr-4"><StatusPill platform={p} /></td>
-                  {[0, 1, 2].map((i) => (
-                    <td key={i} className="py-2.5 pr-4 text-right font-mono" style={{ color: 'var(--text-disabled)' }}>—</td>
-                  ))}
-                  <td className="py-2.5 text-right">
-                    <span className="inline-flex items-center gap-0.5 text-xs font-mono" style={{ color: 'var(--text-disabled)' }}>
-                      <ArrowUpRight className="w-3 h-3" />—
-                    </span>
+                  <td className="py-2.5 pr-4">
+                    {p.id === 'instagram' && ig ? (
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-medium" style={{ color: 'var(--positive)', background: 'var(--positive-dim)' }}>
+                        <span className="w-1.5 h-1.5 rounded-full" style={{ background: 'currentColor' }} />
+                        Connected
+                      </span>
+                    ) : (
+                      <StatusPill platform={p} />
+                    )}
                   </td>
+                  {p.id === 'instagram' && ig ? (
+                    <>
+                      <td className="py-2.5 pr-4 text-right font-mono" style={{ color: 'var(--text-primary)' }}>{formatCompact(ig.followers)}</td>
+                      <td className="py-2.5 pr-4 text-right font-mono" style={{ color: 'var(--text-primary)' }}>{formatCompact(ig.views7d)}</td>
+                      <td className="py-2.5 pr-4 text-right font-mono" style={{ color: 'var(--text-primary)' }}>{formatCompact(ig.clicks7d)}</td>
+                      <td className="py-2.5 text-right">
+                        {(() => {
+                          const d = pctChange(ig.views7d, ig.views7dPrev);
+                          const color = d === null ? 'var(--text-disabled)' : d >= 0 ? 'var(--positive)' : 'var(--negative)';
+                          return (
+                            <span className="inline-flex items-center gap-0.5 text-xs font-mono" style={{ color }}>
+                              <ArrowUpRight className="w-3 h-3" />{d === null ? '—' : `${d > 0 ? '+' : ''}${d.toFixed(0)}%`}
+                            </span>
+                          );
+                        })()}
+                      </td>
+                    </>
+                  ) : (
+                    <>
+                      {[0, 1, 2].map((i) => (
+                        <td key={i} className="py-2.5 pr-4 text-right font-mono" style={{ color: 'var(--text-disabled)' }}>—</td>
+                      ))}
+                      <td className="py-2.5 text-right">
+                        <span className="inline-flex items-center gap-0.5 text-xs font-mono" style={{ color: 'var(--text-disabled)' }}>
+                          <ArrowUpRight className="w-3 h-3" />—
+                        </span>
+                      </td>
+                    </>
+                  )}
                 </tr>
               ))}
             </tbody>

@@ -48,7 +48,7 @@ export const CONTENT_PLATFORMS: readonly ContentPlatform[] = [
     host: 'instagram.com',
     color: '#E1306C',
     status: 'planned',
-    metrics: ['Followers', 'Reach', 'Impressions', 'Profile views', 'Saves'],
+    metrics: ['Followers', 'Reach', 'Views', 'Profile views', 'Link clicks'],
     source: 'Instagram API with Instagram Login · insights + publishing + DM bot',
   },
   {
