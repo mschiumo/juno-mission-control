@@ -24,7 +24,9 @@ import ContentIdeas from './ContentIdeas';
 import ContentGenerator from './ContentGenerator';
 import ContentPlatforms from './ContentPlatforms';
 import InstagramOverview from './InstagramOverview';
+import MjswritesOverview from './MjswritesOverview';
 import { useInstagramMetrics } from './use-instagram';
+import { useMjswritesMetrics } from './use-mjswrites';
 
 type ContentSubView = 'overview' | 'calendar' | 'ideas' | 'generator' | 'platforms';
 
@@ -49,6 +51,9 @@ export default function ContentView() {
   // One fetch for the whole tab: feeds the Instagram-scoped overview and the
   // Instagram row of the all-platforms table.
   const instagram = useInstagramMetrics(30);
+  // The blog's traffic, straight from the Analytics pipeline (nothing to connect).
+  const mjswrites = useMjswritesMetrics(30);
+  const liveLabels = [instagram.data?.connected ? 'Instagram' : null, mjswrites.data?.tracked ? 'MJSWrites' : null].filter(Boolean) as string[];
 
   const update = useCallback(
     (patch: { view?: ContentSubView; platform?: ContentPlatformId | 'all' }) => {
@@ -76,7 +81,7 @@ export default function ContentView() {
             Reach, schedule, ideas and a post generator — one context per platform.
           </p>
         </div>
-        <WireframeBadge>{instagram.data?.connected ? 'Instagram live · other platforms wireframe' : 'Wireframe · connect Instagram under Platforms'}</WireframeBadge>
+        <WireframeBadge>{liveLabels.length > 0 ? `${liveLabels.join(' + ')} live · other platforms wireframe` : 'Wireframe · connect Instagram under Platforms'}</WireframeBadge>
       </div>
 
       {/* Sub-navigation */}
@@ -112,11 +117,16 @@ export default function ContentView() {
       {view === 'overview' && scope === 'instagram' && (
         <InstagramOverview metrics={instagram} fallback={<ContentOverview scope="instagram" />} />
       )}
-      {view === 'overview' && scope !== 'instagram' && <ContentOverview scope={scope} instagram={instagram.data} />}
+      {view === 'overview' && scope === 'mjswrites' && (
+        <MjswritesOverview metrics={mjswrites} fallback={<ContentOverview scope="mjswrites" />} />
+      )}
+      {view === 'overview' && scope !== 'instagram' && scope !== 'mjswrites' && (
+        <ContentOverview scope={scope} instagram={instagram.data} mjswrites={mjswrites.data} />
+      )}
       {view === 'calendar' && <ContentCalendar scope={scope} />}
       {view === 'ideas' && <ContentIdeas scope={scope} />}
       {view === 'generator' && <ContentGenerator scope={scope} />}
-      {view === 'platforms' && <ContentPlatforms scope={scope} onInstagramSynced={() => void instagram.refresh()} />}
+      {view === 'platforms' && <ContentPlatforms scope={scope} onInstagramSynced={() => void instagram.refresh()} mjswrites={mjswrites.data} />}
     </div>
   );
 }

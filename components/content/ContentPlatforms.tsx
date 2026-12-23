@@ -4,13 +4,23 @@ import { Plug, ExternalLink, MessageSquareMore, ShieldCheck } from 'lucide-react
 import { CONTENT_PLATFORMS, type ContentPlatformId } from '@/lib/content/platforms';
 import { GhostButton, Panel, PlatformIcon, StatusPill, WireframeBadge } from './wireframe';
 import InstagramPlatformCard from './InstagramPlatformCard';
+import MjswritesPlatformCard from './MjswritesPlatformCard';
+import type { MjswritesMetricsPayload } from './use-mjswrites';
 
 /**
  * Platforms — one card per network with its connection state, the metrics it
  * will report and how. Connect buttons are placeholders until each
  * integration lands; they'll be wired up one platform at a time.
  */
-export default function ContentPlatforms({ scope, onInstagramSynced }: { scope: ContentPlatformId | 'all'; onInstagramSynced?: () => void }) {
+export default function ContentPlatforms({
+  scope,
+  onInstagramSynced,
+  mjswrites,
+}: {
+  scope: ContentPlatformId | 'all';
+  onInstagramSynced?: () => void;
+  mjswrites?: MjswritesMetricsPayload | null;
+}) {
   const platforms = scope === 'all' ? CONTENT_PLATFORMS : CONTENT_PLATFORMS.filter((p) => p.id === scope);
 
   return (
@@ -18,6 +28,8 @@ export default function ContentPlatforms({ scope, onInstagramSynced }: { scope: 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {platforms.map((p) => p.id === 'instagram' ? (
           <InstagramPlatformCard key={p.id} platform={p} onSynced={onInstagramSynced} />
+        ) : p.id === 'mjswrites' ? (
+          <MjswritesPlatformCard key={p.id} platform={p} metrics={mjswrites ?? null} />
         ) : (
           <div key={p.id} className="card !p-0 flex flex-col" style={{ opacity: p.status === 'deferred' ? 0.6 : 1 }}>
             <div className="card-header">

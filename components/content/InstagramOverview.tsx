@@ -1,11 +1,12 @@
 'use client';
 
 import { useMemo, type ReactNode } from 'react';
-import { BarChart3, Eye, Users, ArrowUpRight, ArrowDownRight, Minus, ExternalLink, Image as ImageIcon, Film, Layers, Plug } from 'lucide-react';
+import { BarChart3, Eye, Users, ExternalLink, Image as ImageIcon, Film, Layers, Plug } from 'lucide-react';
 import { PLATFORM_BY_ID } from '@/lib/content/platforms';
 import { formatCompact, pctChange, rankInstagramMedia } from '@/lib/content/instagram-metrics';
 import { Panel, WireframeBadge } from './wireframe';
 import InstagramReachChart, { InstagramChartLegend } from './InstagramReachChart';
+import { LiveTile } from './live';
 import { shortDate, relativeTime, type UseInstagramMetrics } from './use-instagram';
 
 const IG = PLATFORM_BY_ID.instagram;
@@ -130,24 +131,6 @@ export default function InstagramOverview({ metrics, fallback }: { metrics: UseI
           Instagram numbers stay in their own context; nothing here is combined with other platforms.
         </p>
       </Panel>
-    </div>
-  );
-}
-
-function LiveTile({ label, value, delta, deltaLabel, absolute = false }: { label: string; value: string; delta: number | null; deltaLabel: string; absolute?: boolean }) {
-  const up = delta !== null && delta > 0;
-  const down = delta !== null && delta < 0;
-  const Icon = up ? ArrowUpRight : down ? ArrowDownRight : Minus;
-  const color = up ? 'var(--positive)' : down ? 'var(--negative)' : 'var(--text-tertiary)';
-  return (
-    <div className="rounded-xl p-4 flex flex-col gap-1.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border-default)' }}>
-      <span className="metric-label">{label}</span>
-      <span className="metric-value">{value}</span>
-      <span className="text-[11px] inline-flex items-center gap-1" style={{ color }}>
-        <Icon className="w-3 h-3" />
-        {delta === null ? '—' : absolute ? `${delta > 0 ? '+' : ''}${formatCompact(delta)}` : `${delta > 0 ? '+' : ''}${delta.toFixed(0)}%`}
-        <span style={{ color: 'var(--text-tertiary)' }}>· {deltaLabel}</span>
-      </span>
     </div>
   );
 }
