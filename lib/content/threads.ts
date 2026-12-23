@@ -8,8 +8,10 @@
  *
  * API facts (Meta docs, read 2026-12-23):
  *   - Threads is its own *use case* on the Meta app and has its own
- *     "Threads App ID" / "Threads App secret" (App settings → Basic), distinct
- *     from the Meta app id used for Instagram. Tokens from Unified Login do
+ *     "Threads app ID" / "Threads app secret" (Use cases → Access the Threads
+ *     API → Customize → Settings), distinct from the Meta app id/secret on
+ *     App settings → Basic. Threads rejects the Meta app id as "No app ID
+ *     was sent" and the Meta secret as "Invalid client_secret". Tokens from Unified Login do
  *     not work here: Threads needs its own OAuth.
  *   - authorize: https://threads.com/oauth/authorize?client_id&redirect_uri&scope&response_type=code&state
  *     (the redirect carries a literal "#_" suffix that must be stripped)
@@ -108,9 +110,15 @@ export class ThreadsApiError extends Error {
   }
 }
 
+/** Threads echoes a rejected client_secret back in the message
+ *  ("Invalid client_secret: <value>"); never let that reach logs or the UI. */
+function scrubSecret(message: string): string {
+  return message.replace(/(client_secret\s*:?\s*)[0-9a-f]{16,}/gi, '$1[redacted]');
+}
+
 function errorMessage(body: unknown, fallback: string): string {
   const b = (body ?? {}) as GraphErrorBody;
-  return b.error?.message ?? b.error_message ?? fallback;
+  return scrubSecret(b.error?.message ?? b.error_message ?? fallback);
 }
 
 async function graphGet<T>(path: string, params: Record<string, string>, accessToken: string, base = GRAPH): Promise<T> {

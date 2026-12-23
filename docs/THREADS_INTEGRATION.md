@@ -14,9 +14,10 @@ own app id and secret**.
    customize it to include the permissions `threads_basic`,
    `threads_manage_insights`, `threads_content_publish`,
    `threads_read_replies`, `threads_manage_replies`.
-2. **App settings → Basic**: copy **Threads App ID** and **Threads App secret**
-   (the fields labelled Threads, *not* the Meta App ID / secret used for
-   Instagram) into Vercel Production as `THREADS_APP_ID` and
+2. **Use cases → Access the Threads API → Customize → Settings**: copy
+   **Threads app ID** and **Threads app secret** (*not* the Meta App ID /
+   secret on App settings → Basic; Threads rejects those with "No app ID was
+   sent" / "Invalid client_secret") into Vercel Production as `THREADS_APP_ID` and
    `THREADS_APP_SECRET`. Redeploy.
 3. **Use cases → Access the Threads API → Customize → Settings**: fill in
    - **Redirect Callback URLs**: `https://confluencetrading.app/api/content/threads/callback`
