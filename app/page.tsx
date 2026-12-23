@@ -30,13 +30,11 @@ import { useEntitlements } from '@/lib/use-entitlements';
 type TabId = 'dashboard' | 'finances' | 'content' | 'portfolio' | 'trading' | 'goals' | 'analytics';
 
 /**
- * Content tab (creator hub) — hidden for now. The scaffolding (PR #642) and
- * the Instagram integration branch are kept intact; flip this to true to put
- * the tab back in the nav and make ?tab=content resolve again. Hidden rather
- * than removed because the platform integrations resume once the Meta app
- * and Vercel env vars are in place.
+ * Content tab (creator hub) kill switch. Set to false to pull the tab from the
+ * nav and make ?tab=content fall back to the Dashboard without touching the
+ * feature's code (it was briefly hidden this way in #644).
  */
-const CONTENT_TAB_ENABLED = false;
+const CONTENT_TAB_ENABLED = true;
 
 // Inner component that uses searchParams
 function DashboardContent() {
