@@ -150,3 +150,53 @@ export function ChartLegend({ series, windowFrom, windowTo }: { series: ChartSer
     </div>
   );
 }
+
+/**
+ * A headline tile for the all-platforms Overview: one total over comparable
+ * measures, with the per-platform split spelled out underneath so no number
+ * loses its context.
+ */
+export function SummaryTile({
+  label,
+  value,
+  delta,
+  deltaLabel,
+  absolute = false,
+  parts,
+}: {
+  label: string;
+  value: string;
+  delta: number | null;
+  deltaLabel: string;
+  absolute?: boolean;
+  parts: { id: ContentPlatformId; value: number; measure: string }[];
+}) {
+  const up = delta !== null && delta > 0;
+  const down = delta !== null && delta < 0;
+  const Icon = up ? ArrowUpRight : down ? ArrowDownRight : Minus;
+  const color = up ? 'var(--positive)' : down ? 'var(--negative)' : 'var(--text-tertiary)';
+  return (
+    <div className="rounded-xl p-4 flex flex-col gap-1.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--border-default)' }}>
+      <span className="metric-label">{label}</span>
+      <span className="metric-value">{value}</span>
+      <span className="text-[11px] inline-flex items-center gap-1" style={{ color }}>
+        <Icon className="w-3 h-3" />
+        {delta === null ? '—' : absolute ? `${delta > 0 ? '+' : ''}${formatCompact(delta)}` : `${delta > 0 ? '+' : ''}${delta.toFixed(0)}%`}
+        <span style={{ color: 'var(--text-tertiary)' }}>· {deltaLabel}</span>
+      </span>
+      <div className="mt-1.5 pt-2 flex flex-wrap gap-x-3 gap-y-1" style={{ borderTop: '1px solid var(--border-subtle)' }}>
+        {parts.map((part) => {
+          const p = PLATFORM_BY_ID[part.id];
+          return (
+            <span key={part.id} className="inline-flex items-center gap-1 text-[10.5px]" title={`${p.label} ${part.measure}`} style={{ color: 'var(--text-secondary)' }}>
+              <span className="w-3.5 h-3.5 rounded flex items-center justify-center" style={{ background: `${p.color}22`, color: p.color }}>
+                <PlatformIcon id={p.id} className="w-2 h-2" />
+              </span>
+              <span className="font-mono">{formatCompact(part.value)}</span>
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

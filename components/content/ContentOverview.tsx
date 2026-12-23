@@ -10,14 +10,16 @@ import type { InstagramMetricsPayload } from './use-instagram';
 import type { MjswritesMetricsPayload } from './use-mjswrites';
 import type { ThreadsMetricsPayload } from './use-threads';
 import InstagramReachChart, { InstagramChartLegend } from './InstagramReachChart';
-import { ChartLegend, DailyAreaChart, LiveTile, PlatformStripHeader } from './live';
+import { ChartLegend, DailyAreaChart, PlatformStripHeader, SummaryTile } from './live';
+import { overviewDelta, summarizeOverview } from '@/lib/content/overview-summary';
 import { ANALYTICS_MJSWRITES_HREF, MJSWRITES_SERIES, mjswritesRows } from './MjswritesOverview';
 import { THREADS_EMPTY_NOTE, THREADS_SERIES, threadsRows } from './ThreadsOverview';
 
 /**
  * Overview — reach at a glance, scoped to one platform or all of them.
- * Every platform keeps its own numbers; "All" only stacks them side by side,
- * it never sums followers from different networks into one figure. Platforms
+ * The "All" headline strip totals *comparable* measures (followers with
+ * followers, clicks with clicks) and shows each platform's share inside the
+ * tile; everything below it stays one context per platform. Platforms
  * with live data (Instagram once connected, MJSWrites via the Analytics
  * pipeline) render real tiles, charts and top content; the rest stay
  * wireframe until their integration lands.
@@ -42,49 +44,35 @@ export default function ContentOverview({
   const liveCount = (ig ? 1 : 0) + (th ? 1 : 0) + (mw ? 1 : 0);
   const showLive = !single && liveCount > 0;
 
+  const summary = showLive ? summarizeOverview({ ig, th, mw }) : [];
+
   const igDelta = ig ? pctChange(ig.views7d, ig.views7dPrev) : null;
   const thDelta = th ? pctChange(th.views7d, th.views7dPrev) : null;
   const mwDelta = mw ? pctChange(mw.views7d, mw.views7dPrev) : null;
 
   return (
     <div className="space-y-5 animate-fade-up">
-      {/* Headline tiles: one strip per live platform, each tile carrying its
-          platform's mark. Still one context per platform, nothing summed. */}
+      {/* Headline tiles: in the All scope, four cross-platform totals over
+          comparable measures, each spelling out its per-platform split. The
+          per-platform detail lives in the chart, top content and table below. */}
       {showLive ? (
-        <div className="space-y-4">
-          {ig && (
-            <div>
-              <PlatformStripHeader id="instagram" note={`@${instagram?.account?.username ?? ''}`} />
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-                <LiveTile platform="instagram" label="Followers" value={formatCompact(ig.followers)} delta={ig.followersDelta7d} deltaLabel="7d" absolute />
-                <LiveTile platform="instagram" label="Views · 7d" value={formatCompact(ig.views7d)} delta={igDelta} deltaLabel="vs prior 7d" />
-                <LiveTile platform="instagram" label="Reach · 7d" value={formatCompact(ig.reach7d)} delta={pctChange(ig.reach7d, ig.reach7dPrev)} deltaLabel="vs prior 7d" />
-                <LiveTile platform="instagram" label="Clicks · 7d" value={formatCompact(ig.clicks7d)} delta={pctChange(ig.clicks7d, ig.clicks7dPrev)} deltaLabel="vs prior 7d" />
-              </div>
-            </div>
-          )}
-          {th && (
-            <div>
-              <PlatformStripHeader id="threads" note={`@${threads?.account?.username ?? ''}`} />
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-                <LiveTile platform="threads" label="Followers" value={formatCompact(th.followers)} delta={th.followersDelta7d} deltaLabel="7d" absolute />
-                <LiveTile platform="threads" label="Profile views · 7d" value={formatCompact(th.views7d)} delta={thDelta} deltaLabel="vs prior 7d" />
-                <LiveTile platform="threads" label="Interactions · 7d" value={formatCompact(th.interactions7d)} delta={pctChange(th.interactions7d, th.interactions7dPrev)} deltaLabel="likes + replies + reposts" />
-                <LiveTile platform="threads" label="Link clicks · 7d" value={formatCompact(th.clicks7d)} delta={pctChange(th.clicks7d, th.clicks7dPrev)} deltaLabel="vs prior 7d" />
-              </div>
-            </div>
-          )}
-          {mw && (
-            <div>
-              <PlatformStripHeader id="mjswrites" note="mjswrites.com · via Analytics" />
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-                <LiveTile platform="mjswrites" label="Visitors · 7d" value={formatCompact(mw.visitors7d)} delta={pctChange(mw.visitors7d, mw.visitors7dPrev)} deltaLabel="vs prior 7d" />
-                <LiveTile platform="mjswrites" label="Page views · 7d" value={formatCompact(mw.views7d)} delta={mwDelta} deltaLabel="vs prior 7d" />
-                <LiveTile platform="mjswrites" label="Clicks · 7d" value={formatCompact(mw.clicks7d)} delta={pctChange(mw.clicks7d, mw.clicks7dPrev)} deltaLabel="tracked links" />
-                <LiveTile platform="mjswrites" label="Unique visitors · 30d" value={formatCompact(mw.rangeVisitors)} delta={null} deltaLabel={`${formatCompact(mw.rangeViews)} views`} />
-              </div>
-            </div>
-          )}
+        <div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
+            {summary.map((m) => (
+              <SummaryTile
+                key={m.key}
+                label={m.label}
+                value={formatCompact(m.value)}
+                delta={overviewDelta(m)}
+                deltaLabel={m.absolute ? '7d' : 'vs prior 7d'}
+                absolute={m.absolute}
+                parts={m.parts}
+              />
+            ))}
+          </div>
+          <p className="mt-2 text-[10.5px]" style={{ color: 'var(--text-tertiary)' }}>
+            Totals across {liveCount} live platform{liveCount === 1 ? '' : 's'}. {summary.map((m) => `${m.label.replace(' · 7d', '')}: ${m.note}`).join('; ')}.
+          </p>
         </div>
       ) : (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
