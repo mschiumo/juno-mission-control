@@ -23,6 +23,7 @@ export async function GET(request: NextRequest) {
       needsReconnect: !!conn.needsReconnect,
       account: conn.account,
       lastSyncAt: conn.lastSyncAt ?? null,
+      lastSyncWarnings: conn.lastSyncWarnings ?? [],
       daily,
       media,
       summary: summarizeInstagram(daily),

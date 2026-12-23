@@ -66,6 +66,17 @@ path.
 
 ## Failure modes
 
+- **Insights come back empty / "(#10) Application does not have permission
+  for this action"** (seen on the first live connect, 2026-12-23): the Unified
+  Login *configuration* did not include `instagram_manage_insights`, so the
+  token can read the profile and media list but not insights. The sync now
+  reads the token's granted scopes via `/debug_token` and shows the exact fix
+  on the Platforms card: in App Dashboard → Instagram → API setup with Unified
+  login, edit the configuration's permissions to include
+  `instagram_manage_insights`, then press **Reconnect** on the card (a new
+  consent issues a new token with the added scope). Reconnect keeps the cached
+  data; Disconnect wipes it.
+
 - **Token dies** (app removed from the portfolio, account moved to another
   portfolio, or the token passed the expiry set on the configuration): Meta
   returns OAuthException 190, or the sync notices the stored expiry. The connection

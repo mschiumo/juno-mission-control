@@ -18,6 +18,7 @@ export interface InstagramStatus {
   lastSyncAt?: string;
   lastSyncStatus?: 'ok' | 'error';
   lastSyncError?: string;
+  lastSyncWarnings?: string[];
 }
 
 /** GET → is Instagram connected for the owner, and in what state. Never
@@ -43,6 +44,7 @@ export async function GET() {
       body.lastSyncAt = conn.lastSyncAt;
       body.lastSyncStatus = conn.lastSyncStatus;
       body.lastSyncError = conn.lastSyncError;
+      body.lastSyncWarnings = conn.lastSyncWarnings ?? [];
     }
     return NextResponse.json({ success: true, ...body });
   } catch (err) {

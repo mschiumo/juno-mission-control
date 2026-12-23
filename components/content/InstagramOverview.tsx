@@ -1,11 +1,11 @@
 'use client';
 
 import { useMemo, type ReactNode } from 'react';
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { BarChart3, Eye, Users, ArrowUpRight, ArrowDownRight, Minus, ExternalLink, Image as ImageIcon, Film, Layers, Plug } from 'lucide-react';
 import { PLATFORM_BY_ID } from '@/lib/content/platforms';
 import { formatCompact, pctChange, rankInstagramMedia } from '@/lib/content/instagram-metrics';
 import { Panel, WireframeBadge } from './wireframe';
+import InstagramReachChart, { InstagramChartLegend } from './InstagramReachChart';
 import { shortDate, relativeTime, type UseInstagramMetrics } from './use-instagram';
 
 const IG = PLATFORM_BY_ID.instagram;
@@ -17,13 +17,6 @@ const IG = PLATFORM_BY_ID.instagram;
 export default function InstagramOverview({ metrics, fallback }: { metrics: UseInstagramMetrics; fallback: ReactNode }) {
   const { data, loading } = metrics;
 
-  const chart = useMemo(
-    () =>
-      (data?.daily ?? [])
-        .filter((r) => typeof r.views === 'number' || typeof r.reach === 'number')
-        .map((r) => ({ date: r.date, label: shortDate(r.date), views: r.views ?? 0, reach: r.reach ?? 0 })),
-    [data],
-  );
   const top = useMemo(() => rankInstagramMedia(data?.media ?? [], 5), [data]);
 
   if (loading) {
@@ -49,13 +42,17 @@ export default function InstagramOverview({ metrics, fallback }: { metrics: UseI
   }
 
   const s = data.summary;
-  const hasInsights = chart.length > 0;
 
   return (
     <div className="space-y-5 animate-fade-up">
       {data.needsReconnect && (
         <div className="rounded-xl p-3 text-sm" style={{ background: 'var(--warning-dim)', color: 'var(--warning)' }}>
           Instagram session expired — numbers below are from the last successful sync. Reconnect under Platforms.
+        </div>
+      )}
+      {!data.needsReconnect && (data.lastSyncWarnings?.length ?? 0) > 0 && (
+        <div className="rounded-xl p-3 text-sm space-y-1" style={{ background: 'var(--warning-dim)', color: 'var(--warning)' }}>
+          {data.lastSyncWarnings!.map((w) => <p key={w}>{w}</p>)}
         </div>
       )}
 
@@ -74,43 +71,8 @@ export default function InstagramOverview({ metrics, fallback }: { metrics: UseI
           className="xl:col-span-2"
           action={<span className="text-[10.5px]" style={{ color: 'var(--text-tertiary)' }}>Synced {relativeTime(data.lastSyncAt)}</span>}
         >
-          {hasInsights ? (
-            <div style={{ height: 260 }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={chart} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="igViews" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={IG.color} stopOpacity={0.35} />
-                      <stop offset="100%" stopColor={IG.color} stopOpacity={0} />
-                    </linearGradient>
-                    <linearGradient id="igReach" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#FF8C38" stopOpacity={0.25} />
-                      <stop offset="100%" stopColor="#FF8C38" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                  <XAxis dataKey="label" tick={{ fill: '#4A5568', fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={24} />
-                  <YAxis tick={{ fill: '#4A5568', fontSize: 10 }} axisLine={false} tickLine={false} tickFormatter={(v) => formatCompact(Number(v))} />
-                  <Tooltip
-                    contentStyle={{ background: '#0f1520', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, fontSize: 12 }}
-                    labelStyle={{ color: '#7E8CA0' }}
-                    formatter={(value, name) => [formatCompact(Number(value)), name === 'views' ? 'Views' : 'Reach']}
-                  />
-                  <Area type="monotone" dataKey="views" stroke={IG.color} strokeWidth={2} fill="url(#igViews)" />
-                  <Area type="monotone" dataKey="reach" stroke="#FF8C38" strokeWidth={1.5} fill="url(#igReach)" />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <div className="flex items-center justify-center rounded-xl text-[11px] text-center px-4" style={{ height: 260, color: 'var(--text-tertiary)', border: '1px dashed var(--border-strong)' }}>
-              Connected. Daily insights appear after the first full day of data (Meta reports a day up to 48h late).
-            </div>
-          )}
-          <div className="mt-3 flex items-center gap-4 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-            <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-sm" style={{ background: IG.color }} /> Views</span>
-            <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-sm" style={{ background: '#FF8C38' }} /> Reach</span>
-            {s.window.from && s.window.to && <span className="ml-auto" style={{ color: 'var(--text-tertiary)' }}>7d window {shortDate(s.window.from)} – {shortDate(s.window.to)}</span>}
-          </div>
+          <InstagramReachChart daily={data.daily} />
+          <InstagramChartLegend windowFrom={s.window.from} windowTo={s.window.to} />
         </Panel>
 
         <Panel title="Top content" icon={<Eye className="w-4 h-4" />} action={<WireframeBadge>By views</WireframeBadge>}>

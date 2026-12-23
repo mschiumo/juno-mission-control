@@ -90,7 +90,15 @@ export class InstagramApiError extends Error {
   get needsReconnect(): boolean {
     return this.code === 190 || this.status === 401;
   }
+  /** True when Meta refused the call for lack of a permission (#10, #200–#299):
+   *  the login configuration is missing a scope, not the token. */
+  get isPermissionError(): boolean {
+    return this.code === 10 || (typeof this.code === 'number' && this.code >= 200 && this.code <= 299);
+  }
 }
+
+/** The scope insights calls need; surfaced by name in the UI when missing. */
+export const IG_INSIGHTS_SCOPE = 'instagram_manage_insights';
 
 async function graphGet<T>(path: string, params: Record<string, string>, accessToken: string): Promise<T> {
   const qs = new URLSearchParams({ ...params, access_token: accessToken });
@@ -141,6 +149,29 @@ export async function exchangeCodeForToken(opts: {
   }
   const expiresIn = typeof body.expires_in === 'number' && body.expires_in > 0 ? body.expires_in : null;
   return { accessToken: body.access_token, expiresAt: expiresIn ? Math.floor(Date.now() / 1000) + expiresIn : null };
+}
+
+/* ------------------------------ permissions ------------------------------ */
+
+/**
+ * The permissions actually carried by the token, via /debug_token with the
+ * app token. Business-integration system user tokens have no /me/permissions,
+ * so this is the only way to tell the owner *which* scope the configuration
+ * is missing. Best-effort: returns null when the lookup itself fails.
+ */
+export async function fetchGrantedPermissions(opts: { appId: string; appSecret: string; accessToken: string }): Promise<string[] | null> {
+  try {
+    const raw = await graphGet<{ data?: { scopes?: string[]; granular_scopes?: { scope: string }[] } }>(
+      'debug_token',
+      { input_token: opts.accessToken },
+      `${opts.appId}|${opts.appSecret}`,
+    );
+    const scopes = new Set<string>(raw.data?.scopes ?? []);
+    for (const g of raw.data?.granular_scopes ?? []) if (g?.scope) scopes.add(g.scope);
+    return [...scopes].sort();
+  } catch {
+    return null;
+  }
 }
 
 /* -------------------------------- account -------------------------------- */
@@ -352,6 +383,16 @@ const MEDIA_METRICS = ['views', 'reach', 'likes', 'comments', 'saved', 'shares',
 const MEDIA_METRICS_FALLBACK = ['reach', 'saved', 'total_interactions'] as const;
 
 export async function fetchMediaInsights(accessToken: string, mediaId: string): Promise<MediaInsights | null> {
+  return (await fetchMediaInsightsDetailed(accessToken, mediaId)).insights;
+}
+
+/** Same as fetchMediaInsights but keeps the reason a post's insights could not
+ *  be read, so the sync can tell the owner about a missing permission instead
+ *  of quietly storing null for every post. */
+export async function fetchMediaInsightsDetailed(
+  accessToken: string,
+  mediaId: string,
+): Promise<{ insights: MediaInsights | null; error?: InstagramApiError }> {
   const parse = (raw: InsightsResponse): MediaInsights => {
     const out: Record<string, number> = {};
     for (const row of raw.data ?? []) {
@@ -369,14 +410,16 @@ export async function fetchMediaInsights(accessToken: string, mediaId: string): 
     };
   };
   try {
-    return parse(await graphGet<InsightsResponse>(`${mediaId}/insights`, { metric: MEDIA_METRICS.join(',') }, accessToken));
+    return { insights: parse(await graphGet<InsightsResponse>(`${mediaId}/insights`, { metric: MEDIA_METRICS.join(',') }, accessToken)) };
   } catch (err) {
     if (err instanceof InstagramApiError && err.needsReconnect) throw err;
+    // A permission refusal won't change with a smaller metric set; report it.
+    if (err instanceof InstagramApiError && err.isPermissionError) return { insights: null, error: err };
     try {
-      return parse(await graphGet<InsightsResponse>(`${mediaId}/insights`, { metric: MEDIA_METRICS_FALLBACK.join(',') }, accessToken));
+      return { insights: parse(await graphGet<InsightsResponse>(`${mediaId}/insights`, { metric: MEDIA_METRICS_FALLBACK.join(',') }, accessToken)) };
     } catch (err2) {
       if (err2 instanceof InstagramApiError && err2.needsReconnect) throw err2;
-      return null;
+      return { insights: null, error: err2 instanceof InstagramApiError ? err2 : undefined };
     }
   }
 }
