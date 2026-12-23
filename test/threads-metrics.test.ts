@@ -46,3 +46,18 @@ describe('rankThreadsMedia / threadTitle', () => {
     expect(threadTitle({ text: 'x'.repeat(100), mediaType: 'TEXT_POST' })).toHaveLength(88);
   });
 });
+
+describe('ThreadsApiError messages', () => {
+  it('redacts an echoed client_secret', async () => {
+    const { exchangeCodeForShortLivedToken } = await import('@/lib/content/threads');
+    const orig = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error_type: 'OAuthException', code: 400, error_message: 'Invalid client_secret: 3207dede8cd8dddf24c15b1777dd38be' }), { status: 400 })) as typeof fetch;
+    try {
+      await expect(exchangeCodeForShortLivedToken({ appId: 'a', appSecret: 's', redirectUri: 'r', code: 'c' })).rejects.toThrow(/client_secret: \[redacted\]/);
+      await expect(exchangeCodeForShortLivedToken({ appId: 'a', appSecret: 's', redirectUri: 'r', code: 'c' })).rejects.not.toThrow(/3207dede/);
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+});

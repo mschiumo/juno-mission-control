@@ -17,7 +17,7 @@ import { useThreadsStatus } from './use-threads';
 const BOUNCE_NOTES: Record<string, string> = {
   denied: 'Login was cancelled before Threads granted access.',
   error:
-    'Threads rejected the connection. Check that this site\u2019s callback URL is listed under Threads → Settings → Redirect Callback URLs, that THREADS_APP_ID / THREADS_APP_SECRET are the *Threads* values from App settings → Basic, and that your account accepted the Threads tester invite at threads.com → Settings → Account → Website permissions.',
+    'Threads rejected the connection. Check that this site\u2019s callback URL is listed under Threads → Settings → Redirect Callback URLs, that THREADS_APP_ID / THREADS_APP_SECRET are the Threads app ID and Threads app secret from Use cases → Access the Threads API → Customize → Settings (not the Meta app ID / secret on App settings → Basic), and that your account accepted the Threads tester invite at threads.com → Settings → Account → Website permissions.',
 };
 
 export default function ThreadsPlatformCard({ platform, onSynced }: { platform: ContentPlatform; onSynced?: () => void }) {
@@ -107,7 +107,7 @@ export default function ThreadsPlatformCard({ platform, onSynced }: { platform: 
 
         {!loading && !configured && !connected && (
           <p className="text-xs leading-relaxed rounded-lg p-2.5" style={{ color: 'var(--text-secondary)', background: 'var(--surface-2)', border: '1px solid var(--border-subtle)' }}>
-            Set <code className="font-mono text-[11px]">THREADS_APP_ID</code> and <code className="font-mono text-[11px]">THREADS_APP_SECRET</code> in Vercel (the Threads values under App settings → Basic, not the Meta app&apos;s), then redeploy. See docs/THREADS_INTEGRATION.md.
+            Set <code className="font-mono text-[11px]">THREADS_APP_ID</code> and <code className="font-mono text-[11px]">THREADS_APP_SECRET</code> in Vercel (the Threads app ID / secret from Use cases → Access the Threads API → Customize → Settings, not the Meta app&apos;s on App settings → Basic), then redeploy. See docs/THREADS_INTEGRATION.md.
           </p>
         )}
 
