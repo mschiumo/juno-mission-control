@@ -44,6 +44,10 @@ export interface InstagramConnection {
   lastSyncAt?: string;
   lastSyncStatus?: 'ok' | 'error';
   lastSyncError?: string;
+  /** Non-fatal problems from the last run (e.g. insights refused for a missing
+   *  permission). The run still counts as ok; the card shows these so a silent
+   *  gap in the data has an explanation next to it. */
+  lastSyncWarnings?: string[];
   /** Set when Meta reports the token dead (code 190) or it has expired: the UI shows Reconnect
    *  and the cron skips the account instead of failing every day. */
   needsReconnect?: boolean;

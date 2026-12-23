@@ -9,11 +9,14 @@
  */
 
 import {
+  IG_INSIGHTS_SCOPE,
   InstagramApiError,
   fetchAccountInsightsForDay,
-  fetchMediaInsights,
+  fetchGrantedPermissions,
+  fetchMediaInsightsDetailed,
   fetchProfile,
   fetchRecentMedia,
+  instagramConfig,
 } from '@/lib/content/instagram';
 import {
   getInstagramConnection,
@@ -39,8 +42,15 @@ export interface InstagramSyncResult {
   refreshedToken: boolean;
   daysUpdated: string[];
   mediaUpdated: number;
+  /** Non-fatal problems (see InstagramConnection.lastSyncWarnings). */
+  warnings: string[];
   error?: string;
 }
+
+/** What the owner has to do when Meta answers an insights call with #10. */
+export const INSIGHTS_PERMISSION_FIX =
+  `Meta refused insights: the login configuration doesn't include ${IG_INSIGHTS_SCOPE}. ` +
+  'In App Dashboard → Instagram → API setup with Unified login, edit the configuration to add that permission, then press Reconnect here.';
 
 /** Unified Login tokens can't be refreshed: once past their expiry the only
  *  fix is a reconnect, so flag it the same way as a revoked token. */
@@ -52,19 +62,36 @@ function assertTokenAlive(conn: InstagramConnection): void {
 
 export async function syncInstagram(userId: string): Promise<InstagramSyncResult> {
   const existing = await getInstagramConnection(userId);
-  if (!existing) return { status: 'not_connected', refreshedToken: false, daysUpdated: [], mediaUpdated: 0 };
+  if (!existing) return { status: 'not_connected', refreshedToken: false, daysUpdated: [], mediaUpdated: 0, warnings: [] };
   if (existing.needsReconnect) {
-    return { status: 'needs_reconnect', refreshedToken: false, daysUpdated: [], mediaUpdated: 0, error: 'Instagram session expired — reconnect to resume syncing.' };
+    return { status: 'needs_reconnect', refreshedToken: false, daysUpdated: [], mediaUpdated: 0, warnings: [], error: 'Instagram session expired — reconnect to resume syncing.' };
   }
 
   const daysUpdated: string[] = [];
+  const warnings: string[] = [];
+  const warn = (msg: string) => {
+    if (!warnings.includes(msg)) warnings.push(msg);
+  };
   let mediaUpdated = 0;
   const refreshed = false;
+  let permissions = existing.permissions;
 
   try {
     assertTokenAlive(existing);
     const token = existing.accessToken;
     const igId = existing.account.id;
+
+    // 0. What the token can actually do. Unified Login tokens carry whatever
+    //    the configuration granted; a missing insights scope is the usual
+    //    reason the numbers never arrive, so name it up front.
+    const config = instagramConfig();
+    if (config) {
+      const granted = await fetchGrantedPermissions({ appId: config.appId, appSecret: config.appSecret, accessToken: token });
+      if (granted) {
+        permissions = granted;
+        if (!granted.includes(IG_INSIGHTS_SCOPE)) warn(INSIGHTS_PERMISSION_FIX);
+      }
+    }
 
     // 1. Profile counters → today's row.
     const profile = await fetchProfile(token, igId);
@@ -90,19 +117,34 @@ export async function syncInstagram(userId: string): Promise<InstagramSyncResult
         if (!daysUpdated.includes(key)) daysUpdated.push(key);
       } catch (err) {
         if (err instanceof InstagramApiError && err.needsReconnect) throw err;
-        console.warn(`Instagram insights for ${key} failed:`, err instanceof Error ? err.message : err);
+        const message = err instanceof Error ? err.message : String(err);
+        console.warn(`Instagram insights for ${key} failed:`, message);
+        if (err instanceof InstagramApiError && err.isPermissionError) warn(INSIGHTS_PERMISSION_FIX);
+        else warn(`Account insights for ${key} failed: ${message}`);
       }
     }
 
     // 3. Recent media + per-post insights.
     const media = await fetchRecentMedia(token, igId, MEDIA_PER_SYNC);
     const records: InstagramMediaRecord[] = [];
+    let permissionRefusals = 0;
+    let otherFailures = 0;
+    let lastOtherFailure: string | null = null;
     for (const m of media) {
-      const insights = await fetchMediaInsights(token, m.id);
+      const { insights, error } = await fetchMediaInsightsDetailed(token, m.id);
+      if (!insights && error) {
+        if (error.isPermissionError) permissionRefusals++;
+        else {
+          otherFailures++;
+          lastOtherFailure = error.message;
+        }
+      }
       records.push({ ...m, insights, insightsAt: insights ? new Date().toISOString() : null });
     }
     await mergeInstagramMedia(userId, records);
     mediaUpdated = records.length;
+    if (permissionRefusals > 0) warn(INSIGHTS_PERMISSION_FIX);
+    if (otherFailures > 0 && lastOtherFailure) warn(`Post insights unavailable for ${otherFailures} of ${media.length} posts: ${lastOtherFailure}`);
 
     await updateInstagramConnection(userId, {
       account: {
@@ -113,11 +155,13 @@ export async function syncInstagram(userId: string): Promise<InstagramSyncResult
         accountType: profile.accountType,
         profilePictureUrl: profile.profilePictureUrl,
       },
+      permissions,
       lastSyncAt: new Date().toISOString(),
       lastSyncStatus: 'ok',
       lastSyncError: undefined,
+      lastSyncWarnings: warnings,
     });
-    return { status: 'ok', refreshedToken: refreshed, daysUpdated, mediaUpdated };
+    return { status: 'ok', refreshedToken: refreshed, daysUpdated, mediaUpdated, warnings };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const dead = err instanceof InstagramApiError && err.needsReconnect;
@@ -125,9 +169,10 @@ export async function syncInstagram(userId: string): Promise<InstagramSyncResult
       lastSyncAt: new Date().toISOString(),
       lastSyncStatus: 'error',
       lastSyncError: message,
+      lastSyncWarnings: warnings,
       ...(dead ? { needsReconnect: true } : {}),
     });
     console.error('Instagram sync failed:', message);
-    return { status: dead ? 'needs_reconnect' : 'error', refreshedToken: refreshed, daysUpdated, mediaUpdated, error: message };
+    return { status: dead ? 'needs_reconnect' : 'error', refreshedToken: refreshed, daysUpdated, mediaUpdated, warnings, error: message };
   }
 }

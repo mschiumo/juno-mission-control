@@ -141,6 +141,17 @@ export default function InstagramPlatformCard({
           </p>
         )}
 
+        {connected && !needsReconnect && (status?.lastSyncWarnings?.length ?? 0) > 0 && (
+          <ul className="space-y-1.5">
+            {status!.lastSyncWarnings!.map((w) => (
+              <li key={w} className="text-xs leading-relaxed flex items-start gap-2 rounded-lg p-2.5" style={{ color: 'var(--warning)', background: 'var(--warning-dim)' }}>
+                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+                <span>{w}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+
         {syncMessage && (
           <p className="text-[11px] flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
             <CheckCircle2 className="w-3 h-3" /> {syncMessage}
@@ -174,6 +185,17 @@ export default function InstagramPlatformCard({
                 {syncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
                 {syncing ? 'Syncing…' : 'Sync now'}
               </button>
+              {/* Re-run the login without dropping data: needed after the Meta
+                  configuration gains a permission (new consent → new token). */}
+              <a
+                href={configured ? '/api/content/instagram/auth' : undefined}
+                aria-disabled={!configured}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
+                style={{ color: 'var(--text-secondary)', border: '1px solid var(--border-default)', background: 'transparent', pointerEvents: configured ? 'auto' : 'none' }}
+                title="Run the Meta login again to pick up new permissions"
+              >
+                <Plug className="w-3.5 h-3.5" /> Reconnect
+              </a>
               <button
                 type="button"
                 onClick={() => {

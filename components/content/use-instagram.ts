@@ -77,6 +77,7 @@ export interface InstagramMetricsPayload {
   needsReconnect?: boolean;
   account?: { username: string; name: string; profilePictureUrl: string | null };
   lastSyncAt?: string | null;
+  lastSyncWarnings?: string[];
   daily: InstagramDaily[];
   media: InstagramMediaRecord[];
   summary: InstagramSummary | null;
