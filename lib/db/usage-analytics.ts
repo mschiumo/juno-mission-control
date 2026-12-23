@@ -80,6 +80,8 @@ export interface UsageDay {
   date: string;
   views: number;
   visitors: number;
+  /** Tracked clicks that day (all labels). */
+  clicks: number;
 }
 
 export interface UsageSummary {
@@ -91,6 +93,8 @@ export interface UsageSummary {
   /** Unique visitors across the whole window (set union, not a sum of days). */
   rangeVisitors: number;
   rangeViews: number;
+  /** Tracked clicks across the window (all labels, not just the top list). */
+  rangeClicks: number;
   topPages: { page: string; views: number }[];
   topClicks: { page: string; label: string; clicks: number }[];
   /** Where pageviews came from; "direct" when there was no external referrer. */
@@ -293,6 +297,7 @@ export async function getUsageSummary(
   const countryTotals = new Map<string, number>();
   const days: UsageDay[] = [];
   let rangeViews = 0;
+  let rangeClicks = 0;
 
   // Each day is the public key space plus, when the owner is included, their
   // parallel one. Sets are unioned rather than summed so a visitor present in
@@ -330,11 +335,16 @@ export async function getUsageSummary(
         pageTotals.set(page, (pageTotals.get(page) ?? 0) + n);
       }
     }
-    for (const clicks of clickParts) addInto(clickTotals, clicks);
+    let clicksToday = 0;
+    for (const clicks of clickParts) {
+      addInto(clickTotals, clicks);
+      for (const count of Object.values(clicks)) clicksToday += parseInt(count, 10) || 0;
+    }
     for (const refs of refParts) addInto(refTotals, refs);
     for (const countries of countryParts) addInto(countryTotals, countries);
     rangeViews += views;
-    days.push({ date, views, visitors });
+    rangeClicks += clicksToday;
+    days.push({ date, views, visitors, clicks: clicksToday });
   }
 
   const tmpKey = rangeTmpKey(site);
@@ -413,6 +423,7 @@ export async function getUsageSummary(
     days,
     rangeVisitors,
     rangeViews,
+    rangeClicks,
     topPages,
     topClicks,
     topReferrers,
