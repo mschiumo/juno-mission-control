@@ -57,8 +57,8 @@ export const CONTENT_PLATFORMS: readonly ContentPlatform[] = [
     host: 'threads.net',
     color: '#C9C9C9',
     status: 'planned',
-    metrics: ['Followers', 'Views', 'Likes', 'Replies', 'Reposts'],
-    source: 'Threads API · same Meta app as Instagram, separate token',
+    metrics: ['Followers', 'Views', 'Likes', 'Replies', 'Reposts', 'Link clicks'],
+    source: 'Threads API · same Meta app as Instagram, its own app id + token',
   },
   {
     id: 'tiktok',

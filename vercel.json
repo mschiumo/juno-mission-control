@@ -68,6 +68,12 @@
     "app/api/cron-jobs/content-instagram-sync/route.ts": {
       "maxDuration": 120
     },
+    "app/api/cron-jobs/content-threads-sync/route.ts": {
+      "maxDuration": 120
+    },
+    "app/api/content/threads/sync/route.ts": {
+      "maxDuration": 60
+    },
     "app/api/content/instagram/sync/route.ts": {
       "maxDuration": 60
     }
@@ -172,6 +178,10 @@
     {
       "path": "/api/cron-jobs/content-instagram-sync",
       "schedule": "0 10 * * *"
+    },
+    {
+      "path": "/api/cron-jobs/content-threads-sync",
+      "schedule": "10 10 * * *"
     }
   ]
 }
