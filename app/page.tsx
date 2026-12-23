@@ -29,6 +29,15 @@ import { useEntitlements } from '@/lib/use-entitlements';
 
 type TabId = 'dashboard' | 'finances' | 'content' | 'portfolio' | 'trading' | 'goals' | 'analytics';
 
+/**
+ * Content tab (creator hub) — hidden for now. The scaffolding (PR #642) and
+ * the Instagram integration branch are kept intact; flip this to true to put
+ * the tab back in the nav and make ?tab=content resolve again. Hidden rather
+ * than removed because the platform integrations resume once the Meta app
+ * and Vercel env vars are in place.
+ */
+const CONTENT_TAB_ENABLED = false;
+
 // Inner component that uses searchParams
 function DashboardContent() {
   const { data: session } = useSession();
@@ -46,7 +55,7 @@ function DashboardContent() {
     const tab = searchParams.get('tab');
     if (tab === 'trading') return 'trading';
     if (tab === 'finances' && isOwner) return 'finances';
-    if (tab === 'content' && isOwner) return 'content';
+    if (tab === 'content' && isOwner && CONTENT_TAB_ENABLED) return 'content';
     if (tab === 'portfolio' && canPortfolio) return 'portfolio';
     if (tab === 'goals' && isOwner) return 'goals';
     // 'accounts' is the tab's old name; keep bookmarks working.
@@ -91,7 +100,7 @@ function DashboardContent() {
     ? [
         { id: 'dashboard' as const, label: 'Dashboard', icon: LayoutDashboard },
         { id: 'finances' as const, label: 'Finances', icon: Wallet },
-        { id: 'content' as const, label: 'Content', icon: Clapperboard },
+        ...(CONTENT_TAB_ENABLED ? [{ id: 'content' as const, label: 'Content', icon: Clapperboard }] : []),
         { id: 'portfolio' as const, label: 'Portfolio', icon: PieChart },
         { id: 'trading' as const, label: 'Trading', icon: TrendingUp },
         { id: 'goals' as const, label: 'Goals', icon: Target },
