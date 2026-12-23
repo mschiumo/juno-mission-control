@@ -1,11 +1,11 @@
 /**
  * Instagram sync — the one routine both the daily cron and the "Sync now"
- * button run. Keeps the long-lived token alive, snapshots the profile
+ * button run. Checks the token hasn't expired, snapshots the profile
  * counters, backfills three days of account insights (Meta lags up to 48h),
  * and refreshes recent media with per-post insights.
  *
- * Budget per run: 1 refresh + 1 profile + 3×2 insights + 1 media list +
- * ≤25 media insights ≈ 35 requests — well inside Meta's per-hour allowance.
+ * Budget per run: 1 profile + 3×2 insights + 1 media list + ≤25 media
+ * insights ≈ 34 requests — well inside Meta's per-hour allowance.
  */
 
 import {
@@ -14,12 +14,10 @@ import {
   fetchMediaInsights,
   fetchProfile,
   fetchRecentMedia,
-  refreshLongLivedToken,
 } from '@/lib/content/instagram';
 import {
   getInstagramConnection,
   mergeInstagramMedia,
-  saveInstagramConnection,
   updateInstagramConnection,
   upsertInstagramDaily,
   type InstagramConnection,
@@ -27,7 +25,6 @@ import {
 } from '@/lib/db/content-instagram';
 
 const DAY = 86400;
-const REFRESH_AFTER_MS = 24 * 60 * 60 * 1000;
 const INSIGHT_BACKFILL_DAYS = 3;
 const MEDIA_PER_SYNC = 25;
 
@@ -45,31 +42,11 @@ export interface InstagramSyncResult {
   error?: string;
 }
 
-/**
- * Refresh the long-lived token when it is old enough (≥24h since the last
- * refresh/issue). A dead token (code 190) flags the connection for reconnect.
- * Transient failures keep the current token as long as it hasn't expired.
- */
-async function ensureFreshToken(conn: InstagramConnection): Promise<{ conn: InstagramConnection; refreshed: boolean }> {
-  const ageMs = Date.now() - new Date(conn.tokenRefreshedAt).getTime();
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (ageMs < REFRESH_AFTER_MS) return { conn, refreshed: false };
-  try {
-    const next = await refreshLongLivedToken(conn.accessToken);
-    const updated: InstagramConnection = {
-      ...conn,
-      accessToken: next.accessToken,
-      tokenExpiresAt: next.expiresAt,
-      tokenRefreshedAt: new Date().toISOString(),
-      needsReconnect: false,
-    };
-    await saveInstagramConnection(updated);
-    return { conn: updated, refreshed: true };
-  } catch (err) {
-    if (err instanceof InstagramApiError && err.needsReconnect) throw err;
-    if (conn.tokenExpiresAt <= nowSec) throw err; // expired and unrefreshable
-    console.warn('Instagram token refresh deferred:', err instanceof Error ? err.message : err);
-    return { conn, refreshed: false };
+/** Unified Login tokens can't be refreshed: once past their expiry the only
+ *  fix is a reconnect, so flag it the same way as a revoked token. */
+function assertTokenAlive(conn: InstagramConnection): void {
+  if (conn.tokenExpiresAt !== null && conn.tokenExpiresAt <= Math.floor(Date.now() / 1000)) {
+    throw new InstagramApiError('Instagram access token expired', 401, { error: { code: 190, message: 'expired' } });
   }
 }
 
@@ -82,16 +59,15 @@ export async function syncInstagram(userId: string): Promise<InstagramSyncResult
 
   const daysUpdated: string[] = [];
   let mediaUpdated = 0;
-  let refreshed = false;
+  const refreshed = false;
 
   try {
-    const fresh = await ensureFreshToken(existing);
-    const conn = fresh.conn;
-    refreshed = fresh.refreshed;
-    const token = conn.accessToken;
+    assertTokenAlive(existing);
+    const token = existing.accessToken;
+    const igId = existing.account.id;
 
     // 1. Profile counters → today's row.
-    const profile = await fetchProfile(token);
+    const profile = await fetchProfile(token, igId);
     const nowSec = Math.floor(Date.now() / 1000);
     const today = utcDateKey(nowSec);
     await upsertInstagramDaily(userId, today, {
@@ -109,7 +85,7 @@ export async function syncInstagram(userId: string): Promise<InstagramSyncResult
       const until = since + DAY - 1;
       const key = utcDateKey(since);
       try {
-        const insights = await fetchAccountInsightsForDay(token, since, until);
+        const insights = await fetchAccountInsightsForDay(token, igId, since, until);
         await upsertInstagramDaily(userId, key, insights);
         if (!daysUpdated.includes(key)) daysUpdated.push(key);
       } catch (err) {
@@ -119,7 +95,7 @@ export async function syncInstagram(userId: string): Promise<InstagramSyncResult
     }
 
     // 3. Recent media + per-post insights.
-    const media = await fetchRecentMedia(token, MEDIA_PER_SYNC);
+    const media = await fetchRecentMedia(token, igId, MEDIA_PER_SYNC);
     const records: InstagramMediaRecord[] = [];
     for (const m of media) {
       const insights = await fetchMediaInsights(token, m.id);

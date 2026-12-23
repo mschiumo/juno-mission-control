@@ -1,62 +1,72 @@
 /**
- * Instagram API with Instagram Login — thin, typed client.
+ * Instagram API with Unified Login — thin, typed client.
  *
  * Covers exactly what the Content tab needs for the owner's own professional
- * account: the Business Login OAuth round-trip, long-lived token exchange and
- * refresh, the profile counters, account insights, and recent media with
- * per-post insights. Nothing here touches Redis; see lib/db/content-instagram.ts
- * for storage and lib/content/instagram-sync.ts for the orchestration.
+ * account: the Unified Login OAuth round-trip, the connected-account lookup,
+ * the profile counters, account insights, and recent media with per-post
+ * insights. Nothing here touches Redis; see lib/db/content-instagram.ts for
+ * storage and lib/content/instagram-sync.ts for the orchestration.
  *
- * API facts this file relies on (Meta docs, read 2026-12-22):
- *   - authorize:   GET  https://www.instagram.com/oauth/authorize
- *   - short token: POST https://api.instagram.com/oauth/access_token (1 hour)
- *   - long token:  GET  https://graph.instagram.com/access_token?grant_type=ig_exchange_token (60 days)
- *   - refresh:     GET  https://graph.instagram.com/refresh_access_token?grant_type=ig_refresh_token
- *                  (token must be ≥24h old and not expired; returns a fresh 60-day token)
- *   - graph:       https://graph.instagram.com/v27.0/me/...  (`me` resolves to the app-scoped id)
+ * API facts this file relies on (Meta docs, read 2026-12-23):
+ *   - Unified Login is the only setup Meta offers new apps; the Instagram-Login
+ *     and Facebook-Login variants are legacy. It needs a business portfolio
+ *     that owns the app and a *configuration* (permissions + assets) created in
+ *     App Dashboard → Instagram → API setup with Unified login. Its id goes in
+ *     INSTAGRAM_CONFIG_ID; the client id / secret are the *Meta* app's.
+ *   - authorize: GET https://www.facebook.com/{v}/dialog/oauth?client_id&config_id&redirect_uri&response_type=code&state
+ *   - token:     GET https://graph.facebook.com/{v}/oauth/access_token?client_id&client_secret&redirect_uri&code
+ *                → a Business Integration System User Access Token. Lifetime
+ *                is set on the configuration (60 days or never); there is no
+ *                refresh call — an expired token means reconnect.
+ *   - account:   GET /me/assigned_instagram_accounts?fields=id,username
+ *                (`me` is the system user, not the Instagram account, so every
+ *                other call puts the Instagram account id in the path.)
+ *   - graph:     https://graph.facebook.com/{v}/<ig-account-id>/...
  *   - `impressions` is gone (v22+); `views` replaces it for both account and media insights.
- *   - `caption` on media is documented as Facebook-Login only, so it is requested
- *     opportunistically and dropped if the API rejects it.
  */
 
 export const IG_GRAPH_VERSION = 'v27.0';
-const GRAPH = `https://graph.instagram.com/${IG_GRAPH_VERSION}`;
+const GRAPH = `https://graph.facebook.com/${IG_GRAPH_VERSION}`;
 
-/** Scopes requested at connect time. Insights needs basic + manage_insights;
- *  publishing / messages / comments are requested now so the generator and the
+/** Permissions the Unified Login *configuration* should carry (set in App
+ *  Dashboard, not in the authorize URL). Insights needs basic + manage_insights;
+ *  publishing / messages / comments are included now so the generator and the
  *  DM bot (later milestones) don't force a re-consent. */
 export const IG_SCOPES = [
-  'instagram_business_basic',
-  'instagram_business_manage_insights',
-  'instagram_business_content_publish',
-  'instagram_business_manage_comments',
-  'instagram_business_manage_messages',
+  'instagram_basic',
+  'instagram_manage_insights',
+  'instagram_content_publish',
+  'instagram_manage_comments',
+  'instagram_manage_messages',
 ] as const;
 
-export function instagramConfig(): { appId: string; appSecret: string } | null {
+export interface InstagramConfig {
+  appId: string;
+  appSecret: string;
+  configId: string;
+}
+
+export function instagramConfig(): InstagramConfig | null {
   const appId = process.env.INSTAGRAM_APP_ID;
   const appSecret = process.env.INSTAGRAM_APP_SECRET;
-  if (!appId || !appSecret) return null;
-  return { appId, appSecret };
+  const configId = process.env.INSTAGRAM_CONFIG_ID;
+  if (!appId || !appSecret || !configId) return null;
+  return { appId, appSecret, configId };
 }
 
 export function instagramRedirectUri(origin: string): string {
   return `${origin}/api/content/instagram/callback`;
 }
 
-export function buildAuthorizeUrl(opts: { appId: string; redirectUri: string; state: string }): string {
+export function buildAuthorizeUrl(opts: { appId: string; configId: string; redirectUri: string; state: string }): string {
   const params = new URLSearchParams({
     client_id: opts.appId,
+    config_id: opts.configId,
     redirect_uri: opts.redirectUri,
     response_type: 'code',
-    scope: IG_SCOPES.join(','),
     state: opts.state,
-    // Hide the "log in with Facebook" option — this is the Instagram-Login variant.
-    enable_fb_login: '0',
-    // Always show the consent screen so a re-connect can widen scopes.
-    force_reauth: 'true',
   });
-  return `https://www.instagram.com/oauth/authorize?${params}`;
+  return `https://www.facebook.com/${IG_GRAPH_VERSION}/dialog/oauth?${params}`;
 }
 
 /* ------------------------------- errors ---------------------------------- */
@@ -95,107 +105,80 @@ async function graphGet<T>(path: string, params: Record<string, string>, accessT
 
 /* -------------------------------- tokens --------------------------------- */
 
-export interface ShortLivedToken {
+export interface AccessToken {
   accessToken: string;
-  userId: string;
-  permissions: string[];
+  /** Unix seconds when the token expires, or null when the configuration
+   *  issues non-expiring tokens. */
+  expiresAt: number | null;
 }
 
-export async function exchangeCodeForShortLivedToken(opts: {
+export async function exchangeCodeForToken(opts: {
   appId: string;
   appSecret: string;
   redirectUri: string;
   code: string;
-}): Promise<ShortLivedToken> {
-  const form = new URLSearchParams({
+}): Promise<AccessToken> {
+  const qs = new URLSearchParams({
     client_id: opts.appId,
     client_secret: opts.appSecret,
-    grant_type: 'authorization_code',
     redirect_uri: opts.redirectUri,
-    // Instagram appends a literal "#_" to the code in the redirect; strip it.
-    code: opts.code.replace(/#_$/, ''),
+    // Facebook appends a literal "#_=_" to the redirect; strip any fragment.
+    code: opts.code.replace(/#.*$/, ''),
   });
-  const res = await fetch('https://api.instagram.com/oauth/access_token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: form,
-  });
+  const res = await fetch(`${GRAPH}/oauth/access_token?${qs}`, { cache: 'no-store' });
   const body = (await res.json().catch(() => ({}))) as {
-    data?: { access_token: string; user_id: string | number; permissions?: string | string[] }[];
     access_token?: string;
-    user_id?: string | number;
-    permissions?: string | string[];
-    error_message?: string;
+    token_type?: string;
+    expires_in?: number;
     error?: { message?: string };
   };
-  if (!res.ok) {
-    throw new InstagramApiError(
-      `Instagram code exchange failed (${res.status}): ${body.error_message ?? body.error?.message ?? res.statusText}`,
-      res.status,
-      body,
-    );
-  }
-  // Docs show `{ data: [ {...} ] }`; older responses were flat. Accept both.
-  const row = body.data?.[0] ?? body;
-  if (!row.access_token) throw new InstagramApiError('Instagram code exchange returned no access_token', 502, body);
-  const perms = row.permissions;
-  return {
-    accessToken: row.access_token,
-    userId: String(row.user_id ?? ''),
-    permissions: Array.isArray(perms) ? perms : perms ? perms.split(',').map((p) => p.trim()) : [],
-  };
-}
-
-export interface LongLivedToken {
-  accessToken: string;
-  /** Unix seconds when the token expires (≈60 days out). */
-  expiresAt: number;
-}
-
-interface LongLivedResponse {
-  access_token: string;
-  token_type: string;
-  expires_in: number;
-}
-
-export async function exchangeForLongLivedToken(opts: { appSecret: string; shortLivedToken: string }): Promise<LongLivedToken> {
-  const qs = new URLSearchParams({
-    grant_type: 'ig_exchange_token',
-    client_secret: opts.appSecret,
-    access_token: opts.shortLivedToken,
-  });
-  const res = await fetch(`https://graph.instagram.com/access_token?${qs}`, { cache: 'no-store' });
-  const body = (await res.json().catch(() => ({}))) as Partial<LongLivedResponse> & { error?: { message?: string } };
   if (!res.ok || !body.access_token) {
     throw new InstagramApiError(
-      `Instagram long-lived exchange failed (${res.status}): ${body.error?.message ?? res.statusText}`,
+      `Instagram code exchange failed (${res.status}): ${body.error?.message ?? res.statusText}`,
       res.status,
       body,
     );
   }
-  return { accessToken: body.access_token, expiresAt: Math.floor(Date.now() / 1000) + (body.expires_in ?? 60 * 86400) };
+  const expiresIn = typeof body.expires_in === 'number' && body.expires_in > 0 ? body.expires_in : null;
+  return { accessToken: body.access_token, expiresAt: expiresIn ? Math.floor(Date.now() / 1000) + expiresIn : null };
 }
 
-export async function refreshLongLivedToken(currentToken: string): Promise<LongLivedToken> {
-  const qs = new URLSearchParams({ grant_type: 'ig_refresh_token', access_token: currentToken });
-  const res = await fetch(`https://graph.instagram.com/refresh_access_token?${qs}`, { cache: 'no-store' });
-  const body = (await res.json().catch(() => ({}))) as Partial<LongLivedResponse> & { error?: { message?: string } };
-  if (!res.ok || !body.access_token) {
-    throw new InstagramApiError(
-      `Instagram token refresh failed (${res.status}): ${body.error?.message ?? res.statusText}`,
-      res.status,
-      body,
-    );
+/* -------------------------------- account -------------------------------- */
+
+export interface AssignedInstagramAccount {
+  id: string;
+  username: string;
+}
+
+/** The Instagram professional account(s) the owner shared at login. The
+ *  system user behind the token is not an Instagram account, so this lookup
+ *  is what gives every later call its path id. */
+export async function fetchAssignedInstagramAccounts(accessToken: string): Promise<AssignedInstagramAccount[]> {
+  const raw = await graphGet<{ data?: { id: string; username?: string }[] }>(
+    'me/assigned_instagram_accounts',
+    { fields: 'id,username' },
+    accessToken,
+  );
+  return (raw.data ?? []).map((a) => ({ id: String(a.id), username: a.username ?? '' }));
+}
+
+/** The business portfolio the token belongs to (informational). */
+export async function fetchClientBusinessId(accessToken: string): Promise<string | null> {
+  try {
+    const raw = await graphGet<{ client_business_id?: string | number }>('me', { fields: 'client_business_id' }, accessToken);
+    return raw.client_business_id ? String(raw.client_business_id) : null;
+  } catch (err) {
+    if (err instanceof InstagramApiError && err.needsReconnect) throw err;
+    return null;
   }
-  return { accessToken: body.access_token, expiresAt: Math.floor(Date.now() / 1000) + (body.expires_in ?? 60 * 86400) };
 }
 
 /* -------------------------------- profile -------------------------------- */
 
 export interface InstagramProfile {
-  /** App-scoped id (what `me` resolves to). */
+  /** Instagram account id on graph.facebook.com — the path id for every call. */
   id: string;
-  /** Instagram professional account id (matches webhook ids). */
+  /** Legacy Instagram user id (`ig_id`), kept for cross-referencing. */
   userId: string;
   username: string;
   name: string;
@@ -206,24 +189,24 @@ export interface InstagramProfile {
   mediaCount: number;
 }
 
-export async function fetchProfile(accessToken: string): Promise<InstagramProfile> {
+export async function fetchProfile(accessToken: string, igAccountId: string): Promise<InstagramProfile> {
   const raw = await graphGet<{
     id: string;
-    user_id?: string | number;
+    ig_id?: string | number;
     username?: string;
     name?: string;
-    account_type?: string;
     profile_picture_url?: string;
     followers_count?: number;
     follows_count?: number;
     media_count?: number;
-  }>('me', { fields: 'id,user_id,username,name,account_type,profile_picture_url,followers_count,follows_count,media_count' }, accessToken);
+  }>(igAccountId, { fields: 'id,ig_id,username,name,profile_picture_url,followers_count,follows_count,media_count' }, accessToken);
   return {
     id: String(raw.id),
-    userId: String(raw.user_id ?? raw.id),
+    userId: String(raw.ig_id ?? raw.id),
     username: raw.username ?? '',
     name: raw.name ?? '',
-    accountType: raw.account_type ?? '',
+    // The graph.facebook.com IG User node has no account_type field.
+    accountType: '',
     profilePictureUrl: raw.profile_picture_url ?? null,
     followersCount: raw.followers_count ?? 0,
     followsCount: raw.follows_count ?? 0,
@@ -260,12 +243,13 @@ interface InsightsResponse {
 
 async function fetchTotalValues(
   accessToken: string,
+  igAccountId: string,
   metrics: readonly string[],
   sinceSec: number,
   untilSec: number,
 ): Promise<Record<string, number>> {
   const raw = await graphGet<InsightsResponse>(
-    'me/insights',
+    `${igAccountId}/insights`,
     { metric: metrics.join(','), period: 'day', metric_type: 'total_value', since: String(sinceSec), until: String(untilSec) },
     accessToken,
   );
@@ -281,11 +265,16 @@ async function fetchTotalValues(
  * Account insights for one UTC day (inclusive unix-second window). The core
  * group must succeed; the extra group is best-effort.
  */
-export async function fetchAccountInsightsForDay(accessToken: string, sinceSec: number, untilSec: number): Promise<AccountInsights> {
-  const core = await fetchTotalValues(accessToken, ACCOUNT_METRICS_CORE, sinceSec, untilSec);
+export async function fetchAccountInsightsForDay(
+  accessToken: string,
+  igAccountId: string,
+  sinceSec: number,
+  untilSec: number,
+): Promise<AccountInsights> {
+  const core = await fetchTotalValues(accessToken, igAccountId, ACCOUNT_METRICS_CORE, sinceSec, untilSec);
   let extra: Record<string, number> = {};
   try {
-    extra = await fetchTotalValues(accessToken, ACCOUNT_METRICS_EXTRA, sinceSec, untilSec);
+    extra = await fetchTotalValues(accessToken, igAccountId, ACCOUNT_METRICS_EXTRA, sinceSec, untilSec);
   } catch (err) {
     // Rethrow only token death; a metric the account can't report is not an error.
     if (err instanceof InstagramApiError && err.needsReconnect) throw err;
@@ -324,15 +313,15 @@ interface MediaRow {
 
 const MEDIA_FIELDS = 'id,media_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count';
 
-export async function fetchRecentMedia(accessToken: string, limit = 25): Promise<InstagramMedia[]> {
+export async function fetchRecentMedia(accessToken: string, igAccountId: string, limit = 25): Promise<InstagramMedia[]> {
   const params = { limit: String(limit) };
   let raw: { data?: MediaRow[] };
   try {
-    raw = await graphGet<{ data?: MediaRow[] }>('me/media', { ...params, fields: `${MEDIA_FIELDS},caption` }, accessToken);
+    raw = await graphGet<{ data?: MediaRow[] }>(`${igAccountId}/media`, { ...params, fields: `${MEDIA_FIELDS},caption` }, accessToken);
   } catch (err) {
     if (err instanceof InstagramApiError && err.needsReconnect) throw err;
-    // `caption` is Facebook-Login-only per the docs; retry without it.
-    raw = await graphGet<{ data?: MediaRow[] }>('me/media', { ...params, fields: MEDIA_FIELDS }, accessToken);
+    // Some accounts reject `caption`; retry without it rather than drop the list.
+    raw = await graphGet<{ data?: MediaRow[] }>(`${igAccountId}/media`, { ...params, fields: MEDIA_FIELDS }, accessToken);
   }
   return (raw.data ?? []).map((m) => ({
     id: String(m.id),
