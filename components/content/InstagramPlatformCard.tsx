@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Plug, RefreshCw, Unplug, AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
 import type { ContentPlatform } from '@/lib/content/platforms';
@@ -15,6 +15,14 @@ import { relativeTime, useInstagramStatus } from './use-instagram';
  *   needs reconnect → token died at Meta; Reconnect
  * After the OAuth bounce (?instagram=connected) it runs the first sync itself.
  */
+/** What the card says after an OAuth bounce that did not end in a connection. */
+const BOUNCE_NOTES: Record<string, string> = {
+  denied: 'Login was cancelled before any account was shared.',
+  noaccount:
+    'Login finished but no Instagram account was shared. Retry and pick the account on the second screen; it must sit in the business portfolio that owns the app.',
+  error: 'Meta rejected the connection. Check that the redirect URL and INSTAGRAM_CONFIG_ID match the Unified Login configuration, then retry.',
+};
+
 export default function InstagramPlatformCard({
   platform,
   onSynced,
@@ -28,6 +36,8 @@ export default function InstagramPlatformCard({
   const searchParams = useSearchParams();
   const outcome = searchParams.get('instagram');
   const kicked = useRef(false);
+  // Captured once on mount: the effect below strips the param from the URL.
+  const [bounceNote] = useState<string | null>(() => BOUNCE_NOTES[outcome ?? ''] ?? null);
 
   // Post-OAuth: clear the outcome param from the URL and, on success, run the
   // first sync so numbers appear without a second click.
@@ -106,7 +116,14 @@ export default function InstagramPlatformCard({
 
         {!loading && !configured && !connected && (
           <p className="text-xs leading-relaxed rounded-lg p-2.5" style={{ color: 'var(--text-secondary)', background: 'var(--surface-2)', border: '1px solid var(--border-subtle)' }}>
-            Set <code className="font-mono text-[11px]">INSTAGRAM_APP_ID</code> and <code className="font-mono text-[11px]">INSTAGRAM_APP_SECRET</code> in Vercel, then redeploy. See docs/INSTAGRAM_INTEGRATION.md.
+            Set <code className="font-mono text-[11px]">INSTAGRAM_APP_ID</code>, <code className="font-mono text-[11px]">INSTAGRAM_APP_SECRET</code> and <code className="font-mono text-[11px]">INSTAGRAM_CONFIG_ID</code> in Vercel, then redeploy. See docs/INSTAGRAM_INTEGRATION.md.
+          </p>
+        )}
+
+        {bounceNote && (
+          <p className="text-xs flex items-start gap-2 rounded-lg p-2.5" style={{ color: 'var(--warning)', background: 'var(--warning-dim)' }}>
+            <AlertTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+            {bounceNote}
           </p>
         )}
 

@@ -10,9 +10,10 @@ export interface InstagramStatus {
   account?: { username: string; name: string; accountType: string; profilePictureUrl: string | null };
   permissions?: string[];
   connectedAt?: string;
-  tokenExpiresAt?: number;
-  /** Whole days until the long-lived token expires (computed server-side so
-   *  the client render stays pure). */
+  /** Unix seconds; null when the token never expires. */
+  tokenExpiresAt?: number | null;
+  /** Whole days until the token expires (computed server-side so the client
+   *  render stays pure); absent for non-expiring tokens. */
   tokenExpiresInDays?: number;
   lastSyncAt?: string;
   lastSyncStatus?: 'ok' | 'error';
@@ -36,7 +37,9 @@ export async function GET() {
       body.permissions = conn.permissions;
       body.connectedAt = conn.connectedAt;
       body.tokenExpiresAt = conn.tokenExpiresAt;
-      body.tokenExpiresInDays = Math.max(0, Math.round((conn.tokenExpiresAt * 1000 - Date.now()) / 86400000));
+      if (conn.tokenExpiresAt !== null) {
+        body.tokenExpiresInDays = Math.max(0, Math.round((conn.tokenExpiresAt * 1000 - Date.now()) / 86400000));
+      }
       body.lastSyncAt = conn.lastSyncAt;
       body.lastSyncStatus = conn.lastSyncStatus;
       body.lastSyncError = conn.lastSyncError;

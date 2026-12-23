@@ -49,7 +49,7 @@ export const CONTENT_PLATFORMS: readonly ContentPlatform[] = [
     color: '#E1306C',
     status: 'planned',
     metrics: ['Followers', 'Reach', 'Views', 'Profile views', 'Link clicks'],
-    source: 'Instagram API with Instagram Login · insights + publishing + DM bot',
+    source: 'Instagram API with Unified Login · insights + publishing + DM bot',
   },
   {
     id: 'threads',

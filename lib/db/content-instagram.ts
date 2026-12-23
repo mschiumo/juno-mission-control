@@ -29,19 +29,22 @@ export const CONN_KEY_PREFIX = 'content:ig:conn:';
 
 export interface InstagramConnection {
   userId: string;
-  /** Long-lived user token — sensitive, sealed at rest. */
+  /** Business Integration System User Access Token — sensitive, sealed at rest. */
   accessToken: string;
-  /** Unix seconds. */
-  tokenExpiresAt: number;
-  /** ISO. Refresh is allowed once the token is 24h old; the sync refreshes daily. */
+  /** Unix seconds, or null when the configuration issues non-expiring tokens.
+   *  There is no refresh call for this token type: expired means reconnect. */
+  tokenExpiresAt: number | null;
+  /** ISO. When the token was issued (kept for display / debugging). */
   tokenRefreshedAt: string;
+  /** Business portfolio the token belongs to, when the API reports it. */
+  businessId?: string | null;
   permissions: string[];
   account: Pick<InstagramProfile, 'id' | 'userId' | 'username' | 'name' | 'accountType' | 'profilePictureUrl'>;
   connectedAt: string;
   lastSyncAt?: string;
   lastSyncStatus?: 'ok' | 'error';
   lastSyncError?: string;
-  /** Set when Meta reports the token dead (code 190): the UI shows Reconnect
+  /** Set when Meta reports the token dead (code 190) or it has expired: the UI shows Reconnect
    *  and the cron skips the account instead of failing every day. */
   needsReconnect?: boolean;
 }
