@@ -17,6 +17,8 @@ import {
   Search,
   Copy,
   Check,
+  Star,
+  Loader2,
 } from 'lucide-react';
 import EmailCTA from './EmailCTA';
 import { isYieldSymbol, formatYieldLevel, formatYieldChangeBps, displayMarketSymbol } from '@/lib/yield-display';
@@ -113,13 +115,24 @@ function normalizeNewsHighlight(item: NewsHighlight | string): NewsHighlight {
   return typeof item === 'string' ? { headline: item, url: '' } : item;
 }
 
+type AddToFavoritesState =
+  | { status: 'idle' }
+  | { status: 'adding' }
+  | { status: 'added'; count: number }
+  | { status: 'error' };
+
 /**
- * One side of the pre-market gap list with a copy button that puts the
- * tickers on the clipboard space-separated — the format the Trade
- * Management watchlist's Bulk Import accepts.
+ * One side of the pre-market gap list with two actions:
+ *  - Copy: puts the tickers on the clipboard space-separated — the format the
+ *    Trade Management watchlist's Bulk Import accepts.
+ *  - Add to Favorites: adds every ticker in the column as a ticker-only row on
+ *    the watchlist (a Daily Favorite), so it shows up in Daily Favorites and
+ *    Potential Trades without copy/paste. Tickers already on the watchlist
+ *    are skipped server-side.
  */
 function GapColumn({ label, stocks, up }: { label: string; stocks: PremarketGapStock[]; up: boolean }) {
   const [copied, setCopied] = useState(false);
+  const [addState, setAddState] = useState<AddToFavoritesState>({ status: 'idle' });
   const color = up ? 'text-[#3fb950]' : 'text-[#f85149]';
   const copy = async () => {
     try {
@@ -130,20 +143,74 @@ function GapColumn({ label, stocks, up }: { label: string; stocks: PremarketGapS
       /* clipboard unavailable — nothing to do */
     }
   };
+  const addToFavorites = async () => {
+    if (addState.status === 'adding') return;
+    setAddState({ status: 'adding' });
+    try {
+      const res = await fetch('/api/watchlist/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tickers: stocks.map((s) => s.symbol) }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) throw new Error(data?.error || 'Failed to add tickers');
+      const count: number = Array.isArray(data.added) ? data.added.length : 0;
+      setAddState({ status: 'added', count });
+      if (count > 0) {
+        // Daily Favorites + Potential Trades listen for this and refetch.
+        window.dispatchEvent(new CustomEvent('ct:watchlist-updated'));
+      }
+    } catch (err) {
+      console.error('Failed to add gap tickers to favorites:', err);
+      setAddState({ status: 'error' });
+    }
+    setTimeout(() => setAddState({ status: 'idle' }), 2500);
+  };
   if (stocks.length === 0) return null;
+
+  const addLabel =
+    addState.status === 'adding' ? 'Adding…'
+    : addState.status === 'added' ? (addState.count > 0 ? `Added ${addState.count}` : 'Already added')
+    : addState.status === 'error' ? 'Failed'
+    : 'Add to Favorites';
+  const AddIcon =
+    addState.status === 'adding' ? Loader2
+    : addState.status === 'added' ? Check
+    : Star;
+  const addIconClass =
+    addState.status === 'adding' ? 'w-3 h-3 animate-spin'
+    : addState.status === 'added' ? 'w-3 h-3 text-[#3fb950]'
+    : addState.status === 'error' ? 'w-3 h-3 text-[#f85149]'
+    : 'w-3 h-3';
+
   return (
     <div className="bg-[#0d1117] rounded-lg border border-[#21262d] p-3">
-      <div className="flex items-center justify-between mb-2">
+      <div className="flex items-center justify-between gap-2 mb-2">
         <span className={`text-xs font-semibold uppercase tracking-wide ${color}`}>{label} · {stocks.length}</span>
-        <button
-          type="button"
-          onClick={copy}
-          className="flex items-center gap-1 text-[11px] text-[#8b949e] hover:text-white transition-colors"
-          aria-label={`Copy ${label.toLowerCase()} tickers`}
-        >
-          {copied ? <Check className="w-3 h-3 text-[#3fb950]" /> : <Copy className="w-3 h-3" />}
-          {copied ? 'Copied' : 'Copy'}
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={addToFavorites}
+            disabled={addState.status === 'adding'}
+            className={`flex items-center gap-1 text-[11px] transition-colors disabled:cursor-wait ${
+              addState.status === 'error' ? 'text-[#f85149]' : 'text-[#8b949e] hover:text-[#F97316]'
+            }`}
+            aria-label={`Add ${label.toLowerCase()} tickers to favorites`}
+            title="Add every ticker in this list to Daily Favorites / Potential Trades"
+          >
+            <AddIcon className={addIconClass} />
+            {addLabel}
+          </button>
+          <button
+            type="button"
+            onClick={copy}
+            className="flex items-center gap-1 text-[11px] text-[#8b949e] hover:text-white transition-colors"
+            aria-label={`Copy ${label.toLowerCase()} tickers`}
+          >
+            {copied ? <Check className="w-3 h-3 text-[#3fb950]" /> : <Copy className="w-3 h-3" />}
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        </div>
       </div>
       <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-3 px-1 text-[9px] uppercase tracking-wider text-[#484f58] mb-1">
         <span>Ticker</span><span className="text-right">Price</span><span className="text-right">Gap</span><span className="text-right">Float</span>
