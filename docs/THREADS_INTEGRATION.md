@@ -18,9 +18,13 @@ own app id and secret**.
    (the fields labelled Threads, *not* the Meta App ID / secret used for
    Instagram) into Vercel Production as `THREADS_APP_ID` and
    `THREADS_APP_SECRET`. Redeploy.
-3. **Threads → Settings** (under the use case): add the callback
-   `https://confluencetrading.app/api/content/threads/callback` to **Redirect
-   Callback URLs**. For local work also add `http://localhost:7900/api/content/threads/callback`.
+3. **Use cases → Access the Threads API → Customize → Settings**: fill in
+   - **Redirect Callback URLs**: `https://confluencetrading.app/api/content/threads/callback`
+     (for local work also `http://localhost:7900/api/content/threads/callback`)
+   - **Uninstall Callback URL**: `https://confluencetrading.app/api/content/threads/uninstall`
+   - **Delete Callback URL**: `https://confluencetrading.app/api/content/threads/delete`
+   Both callbacks verify Meta's `signed_request` with the Threads app secret;
+   uninstall flags the connection for reconnect, delete wipes its cached data.
 4. **App roles → Roles → Add people → Threads Tester**: invite the owner's
    Threads account, then accept it on threads.com → Settings → Account →
    **Website permissions**. Without the accepted tester role the consent
@@ -61,3 +65,4 @@ Non-fatal problems are kept as `lastSyncWarnings` and shown on the card.
 - `POST /api/content/threads/sync` (maxDuration 60)
 - `GET  /api/content/threads/metrics?days=` → daily rows, media, summary
 - `GET  /api/cron-jobs/content-threads-sync` (CRON_SECRET, maxDuration 120)
+- `POST /api/content/threads/uninstall` · `POST /api/content/threads/delete` (Meta callbacks, signed_request-authenticated, no session)

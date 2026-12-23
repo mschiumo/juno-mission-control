@@ -28,6 +28,12 @@ export default auth((req) => {
     return NextResponse.next();
   }
 
+  // Meta's Threads uninstall / data-deletion callbacks: authenticated by the
+  // HMAC-signed request inside the route handler.
+  if (nextUrl.pathname === '/api/content/threads/uninstall' || nextUrl.pathname === '/api/content/threads/delete') {
+    return NextResponse.next();
+  }
+
   // Usage-analytics ingest: session-optional so logged-out landing-page
   // visits count. The route validates and caps its own input; authenticated
   // identity still comes from the session cookie, never the payload.
