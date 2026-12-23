@@ -15,18 +15,19 @@ import MotivationalBanner from "@/components/MotivationalBanner";
 import EveningCheckinReminder from "@/components/EveningCheckinReminder";
 import TradingView from "@/components/TradingView";
 import FinancesView from "@/components/finances/FinancesView";
+import ContentView from "@/components/content/ContentView";
 import PortfolioView from "@/components/portfolio/PortfolioView";
 import AnalyticsView from "@/components/admin/AnalyticsView";
 import LandingPage from "@/components/landing/LandingPage";
 import UserAvatar from "@/components/UserAvatar";
 import VerifyEmailBanner from "@/components/VerifyEmailBanner";
 import Link from 'next/link';
-import { LayoutDashboard, Target, TrendingUp, Wallet, BarChart3, Menu, X, LogOut, PieChart } from 'lucide-react';
+import { LayoutDashboard, Target, TrendingUp, Wallet, BarChart3, Menu, X, LogOut, PieChart, Clapperboard } from 'lucide-react';
 import { signOut, useSession } from 'next-auth/react';
 import { isOwnerEmail } from '@/lib/owner';
 import { useEntitlements } from '@/lib/use-entitlements';
 
-type TabId = 'dashboard' | 'finances' | 'portfolio' | 'trading' | 'goals' | 'analytics';
+type TabId = 'dashboard' | 'finances' | 'content' | 'portfolio' | 'trading' | 'goals' | 'analytics';
 
 // Inner component that uses searchParams
 function DashboardContent() {
@@ -45,6 +46,7 @@ function DashboardContent() {
     const tab = searchParams.get('tab');
     if (tab === 'trading') return 'trading';
     if (tab === 'finances' && isOwner) return 'finances';
+    if (tab === 'content' && isOwner) return 'content';
     if (tab === 'portfolio' && canPortfolio) return 'portfolio';
     if (tab === 'goals' && isOwner) return 'goals';
     // 'accounts' is the tab's old name; keep bookmarks working.
@@ -89,6 +91,7 @@ function DashboardContent() {
     ? [
         { id: 'dashboard' as const, label: 'Dashboard', icon: LayoutDashboard },
         { id: 'finances' as const, label: 'Finances', icon: Wallet },
+        { id: 'content' as const, label: 'Content', icon: Clapperboard },
         { id: 'portfolio' as const, label: 'Portfolio', icon: PieChart },
         { id: 'trading' as const, label: 'Trading', icon: TrendingUp },
         { id: 'goals' as const, label: 'Goals', icon: Target },
@@ -123,15 +126,17 @@ function DashboardContent() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 md:gap-3">
-              {/* Desktop Tab Navigation — underline style */}
+            <div className="flex items-center gap-2 md:gap-3 min-w-0">
+              {/* Desktop Tab Navigation — underline style. min-w-0 + overflow-x-auto
+                  let the row shrink and scroll at narrow desktop widths instead of
+                  widening the page (seven owner tabs no longer fit at ~1024px). */}
               {tabs.length > 0 && (
-                <nav className="hidden md:flex items-end gap-0 h-full" style={{ borderBottom: '1px solid var(--border-subtle)', marginBottom: '-1px' }}>
+                <nav className="hidden md:flex items-end gap-0 h-full min-w-0 overflow-x-auto" style={{ borderBottom: '1px solid var(--border-subtle)', marginBottom: '-1px', scrollbarWidth: 'none' }}>
                   {tabs.map((tab) => (
                     <button
                       key={tab.id}
                       onClick={() => setActiveTab(tab.id)}
-                      className={`flex items-center gap-2 px-4 py-2.5 transition-all duration-200 text-sm font-medium border-b-2 ${
+                      className={`flex items-center gap-2 px-3 xl:px-4 py-2.5 transition-all duration-200 text-sm font-medium border-b-2 whitespace-nowrap flex-shrink-0 ${
                         activeTab === tab.id
                           ? 'border-[#FF6B00] text-[#FF8C38]'
                           : 'border-transparent hover:border-white/20'
@@ -253,6 +258,11 @@ function DashboardContent() {
           /* Finances View */
           <div className="max-w-[1600px] mx-auto">
             <FinancesView />
+          </div>
+        ) : activeTab === 'content' ? (
+          /* Owner-only creator hub (wireframe scaffolding) */
+          <div className="max-w-[1600px] mx-auto">
+            <ContentView />
           </div>
         ) : activeTab === 'portfolio' ? (
           /* Long-term Portfolio View */
