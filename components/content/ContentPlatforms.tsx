@@ -6,6 +6,7 @@ import { GhostButton, Panel, PlatformIcon, StatusPill, WireframeBadge } from './
 import InstagramPlatformCard from './InstagramPlatformCard';
 import MjswritesPlatformCard from './MjswritesPlatformCard';
 import ThreadsPlatformCard from './ThreadsPlatformCard';
+import SubstackPlatformCard from './SubstackPlatformCard';
 import type { MjswritesMetricsPayload } from './use-mjswrites';
 
 /**
@@ -17,11 +18,13 @@ export default function ContentPlatforms({
   scope,
   onInstagramSynced,
   onThreadsSynced,
+  onSubstackSynced,
   mjswrites,
 }: {
   scope: ContentPlatformId | 'all';
   onInstagramSynced?: () => void;
   onThreadsSynced?: () => void;
+  onSubstackSynced?: () => void;
   mjswrites?: MjswritesMetricsPayload | null;
 }) {
   const platforms = scope === 'all' ? CONTENT_PLATFORMS : CONTENT_PLATFORMS.filter((p) => p.id === scope);
@@ -35,6 +38,8 @@ export default function ContentPlatforms({
           <MjswritesPlatformCard key={p.id} platform={p} metrics={mjswrites ?? null} />
         ) : p.id === 'threads' ? (
           <ThreadsPlatformCard key={p.id} platform={p} onSynced={onThreadsSynced} />
+        ) : p.id === 'substack' ? (
+          <SubstackPlatformCard key={p.id} platform={p} onSynced={onSubstackSynced} />
         ) : (
           <div key={p.id} className="card !p-0 flex flex-col" style={{ opacity: p.status === 'deferred' ? 0.6 : 1 }}>
             <div className="card-header">

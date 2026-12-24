@@ -91,6 +91,113 @@ export function isWriteHabit(h: Pick<HabitData, 'id' | 'name'>): boolean {
   return words === 'write' || words === 'writing';
 }
 
+// ── Content posting ↔ habits ────────────────────────────────────────────────
+//
+// The Content tab's posting tracker owns two kinds of habit: one per platform
+// ("Instagram post", "Threads post", "Substack post") and the combined "Post
+// Content", which is earned only when every required platform has a post for
+// the day. Like Strava, the tracker only ever completes — it never unchecks.
+
+export type PostingHabitPlatform = 'instagram' | 'threads' | 'substack';
+
+/** The combined habit — a habit named Post Content / Content Post (emoji ignored). */
+export function isPostContentHabit(h: Pick<HabitData, 'id' | 'name'>): boolean {
+  if (h.id === 'post-content') return true;
+  const words = h.name.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+  return words === 'post content' || words === 'content post' || words === 'posting content';
+}
+
+/** The per-platform habit: a name that carries the platform and the word "post". */
+export function isPlatformPostHabit(platform: PostingHabitPlatform, h: Pick<HabitData, 'id' | 'name'>): boolean {
+  if (h.id === `post-${platform}`) return true;
+  if (isPostContentHabit(h)) return false;
+  const name = h.name.toLowerCase();
+  return name.includes(platform) && /\bpost/.test(name);
+}
+
+export interface HabitSeed {
+  id: string;
+  name: string;
+  icon: string;
+  target: string;
+  category: string;
+  frequency: string;
+  match: (h: Pick<HabitData, 'id' | 'name'>) => boolean;
+}
+
+export const POST_CONTENT_HABIT_SEED: HabitSeed = {
+  id: 'post-content',
+  name: 'Post Content',
+  icon: '📣',
+  target: 'Every platform',
+  category: 'productivity',
+  frequency: 'daily',
+  match: isPostContentHabit,
+};
+
+const PLATFORM_LABEL: Record<PostingHabitPlatform, string> = { instagram: 'Instagram', threads: 'Threads', substack: 'Substack' };
+const PLATFORM_ICON: Record<PostingHabitPlatform, string> = { instagram: '📸', threads: '🧵', substack: '📰' };
+
+export function platformPostHabitSeed(platform: PostingHabitPlatform): HabitSeed {
+  return {
+    id: `post-${platform}`,
+    name: `${PLATFORM_LABEL[platform]} post`,
+    icon: PLATFORM_ICON[platform],
+    target: 'Daily',
+    category: 'productivity',
+    frequency: 'daily',
+    match: (h) => isPlatformPostHabit(platform, h),
+  };
+}
+
+/**
+ * Make sure the user's habit list has a habit for each seed (matched by id or
+ * name, so a habit the user already created under their own wording counts).
+ * Missing ones are appended to the saved list and, when `date`'s rows already
+ * exist, to that day too — the habit API only picks list changes up when it
+ * builds a fresh day. Does nothing for a user with no habit list yet. Returns
+ * the names that were added.
+ */
+export async function ensureHabitsExist(userId: string, date: string, seeds: HabitSeed[]): Promise<string[]> {
+  const redis = await getRedisClient();
+  const listRaw = await redis.get(habitsListKey(userId));
+  if (!listRaw) return [];
+  let list: Array<Pick<HabitData, 'id' | 'name'> & Record<string, unknown>>;
+  try {
+    list = JSON.parse(listRaw);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(list)) return [];
+
+  const missing = seeds.filter((s) => !list.some((h) => s.match(h)));
+  if (missing.length === 0) return [];
+
+  let order = list.reduce((max, h) => Math.max(max, typeof h.order === 'number' ? h.order : 0), -1);
+  const defs = missing.map(({ id, name, icon, target, category, frequency }) => ({
+    id,
+    name,
+    icon,
+    target,
+    category,
+    frequency,
+    order: ++order,
+  }));
+  await redis.set(habitsListKey(userId), JSON.stringify([...list, ...defs]));
+
+  const dayRaw = await redis.get(habitsKey(userId, date));
+  if (dayRaw) {
+    try {
+      const day = JSON.parse(dayRaw) as HabitData[];
+      const rows = defs.map((d) => ({ ...d, completedToday: false, streak: 0, history: [false, false, false, false, false, false, false] }));
+      await redis.set(habitsKey(userId, date), JSON.stringify([...day, ...rows]));
+    } catch {
+      /* malformed day — the list is updated; the next fresh day picks it up */
+    }
+  }
+  return defs.map((d) => d.name);
+}
+
 // Anything that counts as a training session for the Weekly Scoreboard:
 // Lift / Cardio / Exercise / Run-style habits, by id or name.
 export function isTrainingHabit(h: Pick<HabitData, 'id' | 'name'>): boolean {

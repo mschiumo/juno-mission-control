@@ -9,6 +9,8 @@ import { rankThreadsMedia, threadTitle } from '@/lib/content/threads-metrics';
 import type { InstagramMetricsPayload } from './use-instagram';
 import type { MjswritesMetricsPayload } from './use-mjswrites';
 import type { ThreadsMetricsPayload } from './use-threads';
+import type { UsePosting } from './use-posting';
+import PostingTracker from './PostingTracker';
 import InstagramReachChart, { InstagramChartLegend } from './InstagramReachChart';
 import { ChartLegend, DailyAreaChart, PlatformStripHeader, SummaryTile } from './live';
 import { overviewDelta, summarizeOverview } from '@/lib/content/overview-summary';
@@ -29,11 +31,13 @@ export default function ContentOverview({
   instagram,
   mjswrites,
   threads,
+  posting,
 }: {
   scope: ContentPlatformId | 'all';
   instagram?: InstagramMetricsPayload | null;
   mjswrites?: MjswritesMetricsPayload | null;
   threads?: ThreadsMetricsPayload | null;
+  posting?: UsePosting;
 }) {
   const ig = instagram?.connected && instagram.summary ? instagram.summary : null;
   const th = threads?.connected && threads.summary ? threads.summary : null;
@@ -52,6 +56,9 @@ export default function ContentOverview({
 
   return (
     <div className="space-y-5 animate-fade-up">
+      {/* Posting tracker: today's posts per platform, feeding the Habits card. */}
+      {scope === 'all' && posting && <PostingTracker posting={posting} />}
+
       {/* Headline tiles: in the All scope, four cross-platform totals over
           comparable measures, each spelling out its per-platform split. The
           per-platform detail lives in the chart, top content and table below. */}

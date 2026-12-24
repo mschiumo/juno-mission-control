@@ -76,6 +76,12 @@
     },
     "app/api/content/instagram/sync/route.ts": {
       "maxDuration": 60
+    },
+    "app/api/cron-jobs/content-posting-check/route.ts": {
+      "maxDuration": 120
+    },
+    "app/api/content/posting/route.ts": {
+      "maxDuration": 60
     }
   },
   "crons": [
@@ -182,6 +188,10 @@
     {
       "path": "/api/cron-jobs/content-threads-sync",
       "schedule": "10 10 * * *"
+    },
+    {
+      "path": "/api/cron-jobs/content-posting-check",
+      "schedule": "0 3,4 * * *"
     }
   ]
 }
