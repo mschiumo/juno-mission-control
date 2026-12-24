@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOwner } from '@/lib/auth-session';
-import { SubstackFeedError, fetchSubstackFeed, normalizeSubstackUrl } from '@/lib/content/substack';
+import { SubstackFeedError, fetchSubstackFeed, resolveSubstackPublication } from '@/lib/content/substack';
 import { deleteSubstackConnection, getSubstackConnection, mergeSubstackPosts, saveSubstackConnection } from '@/lib/db/content-substack';
 
 export interface SubstackStatus {
@@ -43,9 +43,9 @@ export async function POST(request: NextRequest) {
   if (error) return error;
   try {
     const body = (await request.json().catch(() => ({}))) as { url?: unknown };
-    const publicationUrl = typeof body.url === 'string' ? normalizeSubstackUrl(body.url) : null;
+    const publicationUrl = typeof body.url === 'string' ? await resolveSubstackPublication(body.url) : null;
     if (!publicationUrl) {
-      return NextResponse.json({ success: false, error: 'Enter your publication, e.g. poetrybymjs or poetrybymjs.substack.com' }, { status: 400 });
+      return NextResponse.json({ success: false, error: 'Enter your publication or profile, e.g. yourname.substack.com or substack.com/@yourname' }, { status: 400 });
     }
     const { title, posts } = await fetchSubstackFeed(publicationUrl);
     const now = new Date().toISOString();

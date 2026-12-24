@@ -5,9 +5,9 @@
  *   1. (optional) refresh the post lists: Instagram and Threads recent media
  *      without per-post insights (a light call each), Substack's feed
  *   2. judge the day (ET) from the cached posts — see lib/content/posting.ts
- *   3. store the day and credit the habits: each platform with a post
- *      completes its "<Platform> post" habit, a complete day completes
- *      "Post Content". Habits are created the first time they are needed.
+ *   3. store the day and, when every required platform has a post, complete
+ *      the "Post Content" habit (created the first time it is needed). The
+ *      per-platform ticks stay on the Content tab; there is one habit.
  *
  * Complete-only, like the Strava link: a post that disappears later does not
  * uncheck anything.
@@ -22,15 +22,7 @@ import { getSubstackConnection, getSubstackPosts } from '@/lib/db/content-substa
 import { syncSubstack } from '@/lib/content/substack-sync';
 import { getPostingDays, getPostingSettings, savePostingDay } from '@/lib/db/content-posting';
 import { evaluatePostingDay, postingStreak, type PostingDay, type PostingSettings } from '@/lib/content/posting';
-import {
-  POST_CONTENT_HABIT_SEED,
-  completeMatchingHabits,
-  ensureHabitsExist,
-  isPlatformPostHabit,
-  isPostContentHabit,
-  platformPostHabitSeed,
-  type PostingHabitPlatform,
-} from '@/lib/habit-sync';
+import { POST_CONTENT_HABIT_SEED, completeMatchingHabits, ensureHabitsExist, isPostContentHabit } from '@/lib/habit-sync';
 
 const RECENT_POSTS = 25;
 const HISTORY_DAYS = 14;
@@ -84,20 +76,10 @@ async function refreshSources(userId: string): Promise<string[]> {
 }
 
 async function creditHabits(userId: string, day: PostingDay): Promise<{ completed: string[]; created: string[] }> {
-  const connected = day.platforms.filter((p) => p.connected).map((p) => p.id as PostingHabitPlatform);
-  const created = await ensureHabitsExist(userId, day.date, [POST_CONTENT_HABIT_SEED, ...connected.map(platformPostHabitSeed)]);
-
-  const completed: string[] = [];
-  for (const p of day.platforms) {
-    if (!p.connected || p.count === 0) continue;
-    const flipped = await completeMatchingHabits(userId, day.date, (h) => isPlatformPostHabit(p.id, h), { createDay: true });
-    completed.push(...flipped.map((h) => h.name));
-  }
-  if (day.complete) {
-    const flipped = await completeMatchingHabits(userId, day.date, isPostContentHabit, { createDay: true });
-    completed.push(...flipped.map((h) => h.name));
-  }
-  return { completed, created };
+  const created = await ensureHabitsExist(userId, day.date, [POST_CONTENT_HABIT_SEED]);
+  if (!day.complete) return { completed: [], created };
+  const flipped = await completeMatchingHabits(userId, day.date, isPostContentHabit, { createDay: true });
+  return { completed: flipped.map((h) => h.name), created };
 }
 
 /**

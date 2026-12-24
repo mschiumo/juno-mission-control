@@ -84,6 +84,9 @@ export class InstagramApiError extends Error {
     this.code = err?.code;
     this.subcode = err?.error_subcode;
     this.type = err?.type;
+    // Meta's wording alone rarely says what is wrong ("API access blocked."
+    // covers app, business and account restrictions); keep the codes with it.
+    if (typeof this.code === 'number') this.message += ` [code ${this.code}${typeof this.subcode === 'number' ? `/${this.subcode}` : ''}]`;
   }
   /** True when the token is dead (expired, revoked, password changed): the
    *  owner must reconnect. Meta signals this as OAuthException code 190. */

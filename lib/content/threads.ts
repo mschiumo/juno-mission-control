@@ -99,6 +99,9 @@ export class ThreadsApiError extends Error {
     this.code = b.error?.code ?? b.code;
     this.subcode = b.error?.error_subcode;
     this.type = b.error?.type ?? b.error_type;
+    // Same as Instagram: "API access blocked." says nothing on its own, so the
+    // stored error keeps the code (and subcode) Meta sent with it.
+    if (typeof this.code === 'number') this.message += ` [code ${this.code}${typeof this.subcode === 'number' ? `/${this.subcode}` : ''}]`;
   }
   /** Token dead (expired, revoked, permissions withdrawn): reconnect. */
   get needsReconnect(): boolean {
