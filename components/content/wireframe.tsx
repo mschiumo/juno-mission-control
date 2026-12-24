@@ -9,7 +9,7 @@
  */
 
 import type { ComponentType, ReactNode } from 'react';
-import { Instagram, AtSign, Music, Mail, Feather, ShoppingBag, Link as LinkIcon, Linkedin } from 'lucide-react';
+import { Instagram, AtSign, Music, Mail, Feather, ShoppingBag, Linkedin } from 'lucide-react';
 import { type ContentPlatform, type ContentPlatformId, STATUS_LABEL } from '@/lib/content/platforms';
 
 /* ---------------------------------- icons ---------------------------------- */
@@ -22,7 +22,6 @@ const ICONS: Record<ContentPlatformId, ComponentType<{ className?: string }>> = 
   x: XGlyph,
   mjswrites: Feather,
   etsy: ShoppingBag,
-  linktree: LinkIcon,
   linkedin: Linkedin,
 };
 

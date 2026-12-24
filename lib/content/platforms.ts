@@ -14,7 +14,6 @@ export type ContentPlatformId =
   | 'x'
   | 'mjswrites'
   | 'etsy'
-  | 'linktree'
   | 'linkedin';
 
 export type PlatformStatus =
@@ -104,15 +103,6 @@ export const CONTENT_PLATFORMS: readonly ContentPlatform[] = [
     status: 'planned',
     metrics: ['Listing views', 'Favorites', 'Orders', 'Revenue'],
     source: 'Etsy Open API v3 · personal access, own shop only',
-  },
-  {
-    id: 'linktree',
-    label: 'Link in bio',
-    host: 'linktr.ee',
-    color: '#43E660',
-    status: 'planned',
-    metrics: ['Link clicks', 'Top links', 'Click-through'],
-    source: 'No public API · own link page on mjswrites.com or manual',
   },
   {
     id: 'linkedin',
