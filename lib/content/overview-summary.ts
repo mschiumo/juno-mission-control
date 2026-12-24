@@ -13,6 +13,7 @@ import type { ContentPlatformId } from './platforms';
 import type { InstagramSummary } from './instagram-metrics';
 import type { ThreadsSummary } from './threads-metrics';
 import type { MjswritesSummary } from './mjswrites-metrics';
+import type { TikTokSummary } from './tiktok-metrics';
 
 export interface OverviewPart {
   id: ContentPlatformId;
@@ -40,6 +41,9 @@ export interface OverviewInputs {
   ig?: InstagramSummary | null;
   th?: ThreadsSummary | null;
   mw?: MjswritesSummary | null;
+  /** TikTok's 7d figures are snapshot growth and null until a week of snapshots exists;
+   *  a null figure leaves TikTok out of that metric rather than adding a zero. */
+  tt?: TikTokSummary | null;
 }
 
 function metric(
@@ -57,7 +61,7 @@ function metric(
 }
 
 /** Metrics with at least one live contributor, in display order. */
-export function summarizeOverview({ ig, th, mw }: OverviewInputs): OverviewMetric[] {
+export function summarizeOverview({ ig, th, mw, tt }: OverviewInputs): OverviewMetric[] {
   const out: (OverviewMetric | null)[] = [
     metric(
       'audience',
@@ -65,8 +69,9 @@ export function summarizeOverview({ ig, th, mw }: OverviewInputs): OverviewMetri
       [
         ig && ig.followers !== null ? { id: 'instagram', value: ig.followers, prev: ig.followersDelta7d, measure: 'followers' } : null,
         th && th.followers !== null ? { id: 'threads', value: th.followers, prev: th.followersDelta7d, measure: 'followers' } : null,
+        tt && tt.followers !== null ? { id: 'tiktok', value: tt.followers, prev: tt.followersDelta7d, measure: 'followers' } : null,
       ],
-      'followers (Instagram + Threads)',
+      'followers (Instagram + Threads + TikTok)',
       true,
     ),
     metric(
@@ -75,9 +80,10 @@ export function summarizeOverview({ ig, th, mw }: OverviewInputs): OverviewMetri
       [
         ig ? { id: 'instagram', value: ig.views7d, prev: ig.views7dPrev, measure: 'content views' } : null,
         th ? { id: 'threads', value: th.views7d, prev: th.views7dPrev, measure: 'profile views' } : null,
+        tt && tt.views7d !== null ? { id: 'tiktok', value: tt.views7d, prev: tt.views7dPrev, measure: 'video views gained' } : null,
         mw ? { id: 'mjswrites', value: mw.views7d, prev: mw.views7dPrev, measure: 'page views' } : null,
       ],
-      'content, profile and page views',
+      'content, profile, video and page views',
     ),
     metric(
       'engagement',
@@ -85,8 +91,9 @@ export function summarizeOverview({ ig, th, mw }: OverviewInputs): OverviewMetri
       [
         ig ? { id: 'instagram', value: ig.interactions7d, prev: null, measure: 'interactions' } : null,
         th ? { id: 'threads', value: th.interactions7d, prev: th.interactions7dPrev, measure: 'interactions' } : null,
+        tt && tt.interactions7d !== null ? { id: 'tiktok', value: tt.interactions7d, prev: tt.interactions7dPrev, measure: 'likes + comments + shares gained' } : null,
       ],
-      'likes, comments, replies, reposts',
+      'likes, comments, replies, reposts, shares',
     ),
     metric(
       'clicks',

@@ -13,6 +13,9 @@
  *              Instagram. The API has no field for the latter, but a cross-post
  *              always lands within seconds of its Instagram original with the
  *              same caption, so it is matched by time + caption.
+ *   TikTok     every public video in the account's video list (the Display
+ *              API lists public videos only, so a private or friends-only
+ *              upload does not count).
  *   Substack   newsletter posts from the publication's RSS feed, and the
  *              author's Notes from their public profile feed.
  *
@@ -21,10 +24,11 @@
 
 import type { InstagramMedia } from './instagram';
 import type { ThreadsMedia } from './threads';
+import type { TikTokVideo } from './tiktok';
 import type { SubstackPost } from './substack';
 
-export type PostingPlatformId = 'instagram' | 'threads' | 'substack';
-export const POSTING_PLATFORMS: readonly PostingPlatformId[] = ['instagram', 'threads', 'substack'];
+export type PostingPlatformId = 'instagram' | 'threads' | 'tiktok' | 'substack';
+export const POSTING_PLATFORMS: readonly PostingPlatformId[] = ['instagram', 'threads', 'tiktok', 'substack'];
 
 export function isPostingPlatform(value: unknown): value is PostingPlatformId {
   return POSTING_PLATFORMS.includes(value as PostingPlatformId);
@@ -129,6 +133,7 @@ export function isNativeThreadsPost(thread: Pick<ThreadsMedia, 'mediaType' | 'te
 export interface PostingSources {
   instagram?: { connected: boolean; media: readonly InstagramMedia[] };
   threads?: { connected: boolean; media: readonly ThreadsMedia[] };
+  tiktok?: { connected: boolean; videos: readonly TikTokVideo[] };
   substack?: { connected: boolean; posts: readonly SubstackPost[] };
 }
 
@@ -174,6 +179,17 @@ export function evaluatePostingDay(
         count: native.length,
         posts: native.map((m) => ({ id: m.id, title: titleOf(m.text, 'Thread'), permalink: m.permalink, timestamp: m.timestamp })),
         excluded: todays.length - native.length,
+      };
+    }
+    if (id === 'tiktok') {
+      const todays = onDate(sources.tiktok?.videos ?? [], date, (v) => v.createdAt);
+      return {
+        id,
+        connected: !!sources.tiktok?.connected,
+        required,
+        count: todays.length,
+        posts: todays.map((v) => ({ id: v.id, title: titleOf(v.title || v.description, 'Video'), permalink: v.shareUrl, timestamp: v.createdAt })),
+        excluded: 0,
       };
     }
     const todays = onDate(sources.substack?.posts ?? [], date, (p) => p.publishedAt);

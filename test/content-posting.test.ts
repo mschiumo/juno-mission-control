@@ -95,6 +95,18 @@ describe('evaluatePostingDay', () => {
   it('is never complete with nothing required', () => {
     expect(evaluatePostingDay('2026-12-22', sources, { required: [] }).complete).toBe(false);
   });
+  it('counts a public TikTok video on its ET day and requires it once connected', () => {
+    const vid = { id: 'v1', title: '', description: 'Morning pages\n#writing', coverImageUrl: null, shareUrl: 'https://www.tiktok.com/@x/video/v1', embedLink: null, createdAt: '2026-12-23T01:00:00.000Z', duration: 9, viewCount: 1, likeCount: 0, commentCount: 0, shareCount: 0 };
+    const withTikTok = evaluatePostingDay('2026-12-22', { ...sources, tiktok: { connected: true, videos: [vid] } });
+    const tt = withTikTok.platforms.find((p) => p.id === 'tiktok')!;
+    expect(tt.count).toBe(1); // 8 PM ET on the 22nd
+    expect(tt.posts[0].title).toBe('Morning pages');
+    expect(withTikTok.requiredCount).toBe(4);
+    expect(withTikTok.complete).toBe(true);
+    const silent = evaluatePostingDay('2026-12-22', { ...sources, tiktok: { connected: true, videos: [] } });
+    expect(silent.complete).toBe(false);
+    expect(silent.postedCount).toBe(3);
+  });
   it('titles Instagram posts from the first caption line', () => {
     const day = evaluatePostingDay('2026-12-22', sources);
     expect(day.platforms[0].posts[0].title).toBe('shattered dreams become fodder for rebirth…');

@@ -66,7 +66,7 @@ export const CONTENT_PLATFORMS: readonly ContentPlatform[] = [
     color: '#69C9D0',
     status: 'planned',
     metrics: ['Followers', 'Video views', 'Likes', 'Comments', 'Shares'],
-    source: 'TikTok Display API · Login Kit',
+    source: 'TikTok Display API · Login Kit · lifetime totals snapshotted daily, growth derived',
   },
   {
     id: 'substack',
