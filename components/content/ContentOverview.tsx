@@ -6,9 +6,11 @@ import { MetricTile, Panel, Placeholder, PlatformIcon, StatusPill, WireframeBadg
 import { formatCompact, pctChange, rankInstagramMedia } from '@/lib/content/instagram-metrics';
 import { pageTitle, rankMjswritesPages } from '@/lib/content/mjswrites-metrics';
 import { rankThreadsMedia, threadTitle } from '@/lib/content/threads-metrics';
+import { rankTikTokVideos, tiktokTitle } from '@/lib/content/tiktok-metrics';
 import type { InstagramMetricsPayload } from './use-instagram';
 import type { MjswritesMetricsPayload } from './use-mjswrites';
 import type { ThreadsMetricsPayload } from './use-threads';
+import type { TikTokMetricsPayload } from './use-tiktok';
 import type { UsePosting } from './use-posting';
 import PostingTracker from './PostingTracker';
 import InstagramReachChart, { InstagramChartLegend } from './InstagramReachChart';
@@ -16,6 +18,7 @@ import { ChartLegend, DailyAreaChart, PlatformStripHeader, SummaryTile } from '.
 import { overviewDelta, summarizeOverview } from '@/lib/content/overview-summary';
 import { MJSWRITES_SERIES, mjswritesRows } from './MjswritesOverview';
 import { THREADS_EMPTY_NOTE, THREADS_SERIES, threadsRows } from './ThreadsOverview';
+import { TIKTOK_EMPTY_NOTE, TIKTOK_SERIES, VideoCover, tiktokRows } from './TikTokOverview';
 
 /**
  * Overview — reach at a glance, scoped to one platform or all of them.
@@ -31,27 +34,31 @@ export default function ContentOverview({
   instagram,
   mjswrites,
   threads,
+  tiktok,
   posting,
 }: {
   scope: ContentPlatformId | 'all';
   instagram?: InstagramMetricsPayload | null;
   mjswrites?: MjswritesMetricsPayload | null;
   threads?: ThreadsMetricsPayload | null;
+  tiktok?: TikTokMetricsPayload | null;
   posting?: UsePosting;
 }) {
   const ig = instagram?.connected && instagram.summary ? instagram.summary : null;
   const th = threads?.connected && threads.summary ? threads.summary : null;
+  const tt = tiktok?.connected && tiktok.summary ? tiktok.summary : null;
   const mw = mjswrites?.tracked ? mjswrites.summary : null;
   const platforms: ContentPlatform[] =
     scope === 'all' ? CONTENT_PLATFORMS.filter((p) => p.status !== 'deferred') : CONTENT_PLATFORMS.filter((p) => p.id === scope);
   const single = platforms.length === 1 ? platforms[0] : null;
-  const liveCount = (ig ? 1 : 0) + (th ? 1 : 0) + (mw ? 1 : 0);
+  const liveCount = (ig ? 1 : 0) + (th ? 1 : 0) + (tt ? 1 : 0) + (mw ? 1 : 0);
   const showLive = !single && liveCount > 0;
 
-  const summary = showLive ? summarizeOverview({ ig, th, mw }) : [];
+  const summary = showLive ? summarizeOverview({ ig, th, mw, tt }) : [];
 
   const igDelta = ig ? pctChange(ig.views7d, ig.views7dPrev) : null;
   const thDelta = th ? pctChange(th.views7d, th.views7dPrev) : null;
+  const ttDelta = tt && tt.views7d !== null && tt.views7dPrev !== null ? pctChange(tt.views7d, tt.views7dPrev) : null;
   const mwDelta = mw ? pctChange(mw.views7d, mw.views7dPrev) : null;
 
   return (
@@ -112,6 +119,13 @@ export default function ContentOverview({
                   <PlatformStripHeader id="threads" note="profile views · interactions" />
                   <DailyAreaChart rows={threadsRows(threads ?? null)} series={THREADS_SERIES} gradientPrefix="th-all" height={liveCount > 1 ? 170 : 240} emptyNote={THREADS_EMPTY_NOTE} />
                   <ChartLegend series={THREADS_SERIES} windowFrom={th.window.from} windowTo={th.window.to} />
+                </div>
+              )}
+              {tt && (
+                <div>
+                  <PlatformStripHeader id="tiktok" note="views gained · interactions gained" />
+                  <DailyAreaChart rows={tiktokRows(tiktok ?? null)} series={TIKTOK_SERIES} gradientPrefix="tt-all" height={liveCount > 1 ? 170 : 240} emptyNote={TIKTOK_EMPTY_NOTE} />
+                  <ChartLegend series={TIKTOK_SERIES} windowFrom={tt.window.from} windowTo={tt.window.to} />
                 </div>
               )}
               {mw && (
@@ -201,6 +215,31 @@ export default function ContentOverview({
                   )}
                 </div>
               )}
+              {tt && (
+                <div>
+                  <PlatformStripHeader id="tiktok" />
+                  {(tiktok?.videos.length ?? 0) === 0 ? (
+                    <p className="text-[11px] py-3 text-center" style={{ color: 'var(--text-tertiary)' }}>No public videos synced yet.</p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {rankTikTokVideos(tiktok?.videos ?? [], liveCount > 1 ? 3 : 5).map((v) => (
+                        <li key={v.id} className="flex items-center gap-3 p-2.5 rounded-lg" style={{ background: 'var(--surface-2)', border: '1px solid var(--border-subtle)' }}>
+                          <VideoCover video={v} />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs truncate" style={{ color: 'var(--text-primary)' }}>{tiktokTitle(v)}</p>
+                            <p className="text-[10.5px] truncate" style={{ color: 'var(--text-tertiary)' }}>
+                              {formatCompact(v.viewCount)} views · {formatCompact(v.likeCount)} likes · {formatCompact(v.commentCount)} comments
+                            </p>
+                          </div>
+                          <a href={v.shareUrl} target="_blank" rel="noopener noreferrer" className="p-1 rounded" style={{ color: 'var(--text-tertiary)' }} aria-label="Open on TikTok">
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
               {mw && (
                 <div>
                   <PlatformStripHeader id="mjswrites" />
@@ -269,9 +308,11 @@ export default function ContentOverview({
                     ? { status: 'Connected', audience: ig.followers, views: ig.views7d, clicks: ig.clicks7d, delta: igDelta, audienceHint: 'followers' }
                     : p.id === 'threads' && th
                       ? { status: 'Connected', audience: th.followers, views: th.views7d, clicks: th.clicks7d, delta: thDelta, audienceHint: 'followers' }
-                      : p.id === 'mjswrites' && mw
-                        ? { status: 'Tracked · live', audience: mw.visitors7d, views: mw.views7d, clicks: mw.clicks7d, delta: mwDelta, audienceHint: 'visitors 7d' }
-                        : null;
+                      : p.id === 'tiktok' && tt
+                        ? { status: 'Connected', audience: tt.followers, views: tt.views7d, clicks: null, delta: ttDelta, audienceHint: 'followers' }
+                        : p.id === 'mjswrites' && mw
+                          ? { status: 'Tracked · live', audience: mw.visitors7d, views: mw.views7d, clicks: mw.clicks7d, delta: mwDelta, audienceHint: 'visitors 7d' }
+                          : null;
                 return (
                   <tr key={p.id} style={{ borderTop: '1px solid var(--border-subtle)' }}>
                     <td className="py-2.5 pr-4">

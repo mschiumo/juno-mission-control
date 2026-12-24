@@ -3,7 +3,8 @@
  * the Content tab's read all run:
  *
  *   1. (optional) refresh the post lists: Instagram and Threads recent media
- *      without per-post insights (a light call each), Substack's feed
+ *      without per-post insights (a light call each), TikTok's newest
+ *      videos, Substack's feed
  *   2. judge the day (ET) from the cached posts — see lib/content/posting.ts
  *   3. store the day and, when every required platform has a post, complete
  *      the "Post Content" habit (created the first time it is needed). The
@@ -18,6 +19,9 @@ import { fetchRecentMedia } from '@/lib/content/instagram';
 import { fetchRecentThreads } from '@/lib/content/threads';
 import { getInstagramConnection, getInstagramMedia, mergeInstagramMedia } from '@/lib/db/content-instagram';
 import { getThreadsConnection, getThreadsMedia, mergeThreadsMedia } from '@/lib/db/content-threads';
+import { fetchTikTokVideos } from '@/lib/content/tiktok';
+import { ensureFreshTikTokToken } from '@/lib/content/tiktok-sync';
+import { getTikTokConnection, getTikTokVideos, mergeTikTokVideos } from '@/lib/db/content-tiktok';
 import { getSubstackConnection, getSubstackPosts } from '@/lib/db/content-substack';
 import { syncSubstack } from '@/lib/content/substack-sync';
 import { getPostingDays, getPostingSettings, savePostingDay } from '@/lib/db/content-posting';
@@ -44,7 +48,7 @@ export interface PostingCheckResult {
  *  Instagram token must not stop Threads and Substack from being checked. */
 async function refreshSources(userId: string): Promise<string[]> {
   const warnings: string[] = [];
-  const [ig, th, sub] = await Promise.all([getInstagramConnection(userId), getThreadsConnection(userId), getSubstackConnection(userId)]);
+  const [ig, th, tt, sub] = await Promise.all([getInstagramConnection(userId), getThreadsConnection(userId), getTikTokConnection(userId), getSubstackConnection(userId)]);
 
   if (ig && !ig.needsReconnect) {
     try {
@@ -66,6 +70,19 @@ async function refreshSources(userId: string): Promise<string[]> {
     }
   } else if (th?.needsReconnect) {
     warnings.push('Threads needs to be reconnected; using the last synced posts.');
+  }
+
+  if (tt && !tt.needsReconnect) {
+    try {
+      const { token } = await ensureFreshTikTokToken(tt);
+      const page = await fetchTikTokVideos(token, { maxCount: 20 });
+      const now = new Date().toISOString();
+      await mergeTikTokVideos(userId, page.videos.map((v) => ({ ...v, countsAt: now })));
+    } catch (err) {
+      warnings.push(`TikTok videos could not be refreshed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  } else if (tt?.needsReconnect) {
+    warnings.push('TikTok needs to be reconnected; using the last synced videos.');
   }
 
   if (sub) {
@@ -91,12 +108,14 @@ export async function checkPosting(userId: string, { refresh = false, date }: { 
   const warnings = refresh ? await refreshSources(userId) : [];
   const day = date ?? getTodayInEST();
 
-  const [ig, th, sub, igMedia, thMedia, subPosts, settings] = await Promise.all([
+  const [ig, th, tt, sub, igMedia, thMedia, ttVideos, subPosts, settings] = await Promise.all([
     getInstagramConnection(userId),
     getThreadsConnection(userId),
+    getTikTokConnection(userId),
     getSubstackConnection(userId),
     getInstagramMedia(userId),
     getThreadsMedia(userId),
+    getTikTokVideos(userId),
     getSubstackPosts(userId),
     getPostingSettings(userId),
   ]);
@@ -106,6 +125,7 @@ export async function checkPosting(userId: string, { refresh = false, date }: { 
     {
       instagram: { connected: !!ig, media: igMedia },
       threads: { connected: !!th, media: thMedia },
+      tiktok: { connected: !!tt, videos: ttVideos },
       substack: { connected: !!sub, posts: subPosts },
     },
     settings,

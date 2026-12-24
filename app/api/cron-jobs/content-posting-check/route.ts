@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { listInstagramConnectionUserIds } from '@/lib/db/content-instagram';
 import { listThreadsConnectionUserIds } from '@/lib/db/content-threads';
 import { listSubstackConnectionUserIds } from '@/lib/db/content-substack';
+import { listTikTokConnectionUserIds } from '@/lib/db/content-tiktok';
 import { checkPosting } from '@/lib/content/posting-sync';
 
 /**
@@ -28,8 +29,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ success: true, skipped: true, reason: `ET hour is ${hour}, runs at ${CHECK_HOUR_ET}` });
   }
   try {
-    const [ig, th, sub] = await Promise.all([listInstagramConnectionUserIds(), listThreadsConnectionUserIds(), listSubstackConnectionUserIds()]);
-    const userIds = [...new Set([...ig, ...th, ...sub])];
+    const [ig, th, tt, sub] = await Promise.all([listInstagramConnectionUserIds(), listThreadsConnectionUserIds(), listTikTokConnectionUserIds(), listSubstackConnectionUserIds()]);
+    const userIds = [...new Set([...ig, ...th, ...tt, ...sub])];
     const results = [];
     for (const userId of userIds) {
       try {
