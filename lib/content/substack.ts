@@ -1,10 +1,17 @@
 /**
- * Substack — posts via the publication's public RSS feed, Notes via the
- * author's public profile feed. No API key and no OAuth: every publication
- * serves `<publication>/feed`, and substack.com/api/v1/reader/feed/profile/<id>
- * lists the author's Notes, so the only thing to "connect" is the publication
- * (or profile) URL. Subscriber and open-rate stats are in neither; they stay
- * manual for now.
+ * Substack — everything here comes from public endpoints; there is no API key
+ * and no OAuth, so the only thing to "connect" is the publication (or
+ * profile) URL. Read on each sync:
+ *
+ *   <publication>/feed                                   newsletter posts (RSS)
+ *   <publication>/api/v1/archive?sort=new&limit=N        the same posts with public
+ *                                                        engagement: reaction_count,
+ *                                                        comment_count, restacks, wordcount
+ *   substack.com/api/v1/reader/feed/profile/<id>         the author's Notes, with
+ *                                                        reaction_count / restacks / replies
+ *   substack.com/api/v1/user/<handle>/public_profile     subscriberCountNumber, followerCount
+ *
+ * Open rates, views and paid-vs-free splits are NOT public; they stay out.
  *
  * Everything but the `fetch*`/`resolve*` functions is pure so the parsers can
  * be unit-tested and shared with the client bundle.
@@ -15,7 +22,7 @@ import { cleanFeedText, parseFeedDate } from '@/lib/news/market-news';
 export type SubstackPostKind = 'post' | 'note';
 
 export interface SubstackPost {
-  /** The feed's guid (falling back to the link) for posts; `note-<id>` for Notes. */
+  /** The canonical URL for posts (what both the feed's guid and the archive carry); `note-<id>` for Notes. */
   id: string;
   title: string;
   link: string;
@@ -23,7 +30,15 @@ export interface SubstackPost {
   publishedAt: string;
   /** Newsletter post (default) or a Note from the author's profile. */
   kind?: SubstackPostKind;
+  /** Public engagement, when the archive / Notes feed carried it. */
+  reactions?: number;
+  comments?: number;
+  restacks?: number;
+  wordcount?: number;
+  subtitle?: string | null;
+  coverImage?: string | null;
 }
+
 
 const HANDLE = /^[a-z0-9][a-z0-9_-]{1,62}$/i;
 
@@ -118,8 +133,93 @@ export async function resolveSubstackPublication(input: string): Promise<Substac
   return { publicationUrl, profileId: typeof byline?.id === 'number' ? byline.id : null, handle: byline?.handle ?? null };
 }
 
+/* ------------------------------- archive --------------------------------- */
+
 interface ArchivePost {
+  id?: number;
+  title?: string;
+  subtitle?: string | null;
+  canonical_url?: string;
+  post_date?: string;
+  type?: string;
+  audience?: string;
+  reaction_count?: number;
+  comment_count?: number;
+  restacks?: number;
+  wordcount?: number;
+  cover_image?: string | null;
   publishedBylines?: { id?: number; handle?: string }[];
+}
+
+const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+
+/** Posts from the publication's public archive JSON, with engagement, newest first.
+ *  Keyed by canonical URL so they merge with the RSS items. */
+export function parseSubstackArchive(json: unknown): SubstackPost[] {
+  const list: ArchivePost[] = Array.isArray(json) ? (json as ArchivePost[]) : ((json as { posts?: ArchivePost[] } | null)?.posts ?? []);
+  const posts: SubstackPost[] = [];
+  for (const p of list) {
+    const link = (p.canonical_url ?? '').trim();
+    if (!/^https?:\/\//i.test(link) || !p.post_date || Number.isNaN(Date.parse(p.post_date))) continue;
+    const post: SubstackPost = {
+      id: link,
+      title: (p.title ?? '').trim() || 'Untitled',
+      link,
+      publishedAt: new Date(p.post_date).toISOString(),
+      kind: 'post',
+    };
+    const reactions = num(p.reaction_count);
+    const comments = num(p.comment_count);
+    const restacks = num(p.restacks);
+    const wordcount = num(p.wordcount);
+    if (reactions !== undefined) post.reactions = reactions;
+    if (comments !== undefined) post.comments = comments;
+    if (restacks !== undefined) post.restacks = restacks;
+    if (wordcount !== undefined) post.wordcount = wordcount;
+    if (p.subtitle) post.subtitle = p.subtitle;
+    if (p.cover_image) post.coverImage = p.cover_image;
+    posts.push(post);
+  }
+  posts.sort((a, b) => (a.publishedAt < b.publishedAt ? 1 : a.publishedAt > b.publishedAt ? -1 : 0));
+  return posts;
+}
+
+/** The archive endpoint answers 400 above this page size, and its `offset`
+ *  paging is refused for anonymous reads, so one page is all that is public:
+ *  the newest 25 posts carry live engagement, older ones keep what an earlier
+ *  read stored (or none). Enough for every 7d / 30d figure. */
+export const SUBSTACK_ARCHIVE_LIMIT = 25;
+
+/** The newest posts from the public archive endpoint, with engagement. */
+export async function fetchSubstackArchive(publicationUrl: string): Promise<SubstackPost[]> {
+  const json = await getJson<unknown>(`${publicationUrl.replace(/\/+$/, '')}/api/v1/archive?sort=new&limit=${SUBSTACK_ARCHIVE_LIMIT}`);
+  if (json === null) throw new SubstackFeedError('Archive unavailable');
+  return parseSubstackArchive(json);
+}
+
+/* ------------------------------- profile --------------------------------- */
+
+export interface SubstackProfileStats {
+  /** Subscribers to the author's primary publication (Substack's public count). */
+  subscribers: number | null;
+  /** Followers of the author's profile (Notes audience). */
+  followers: number | null;
+}
+
+interface PublicProfileStats {
+  subscriberCountNumber?: number;
+  rough_num_free_subscribers_int?: number;
+  followerCount?: number;
+}
+
+/** Public subscriber / follower counts for a handle; null when the profile does not answer. */
+export async function fetchSubstackProfileStats(handle: string): Promise<SubstackProfileStats | null> {
+  const p = await getJson<PublicProfileStats>(`https://substack.com/api/v1/user/${encodeURIComponent(handle)}/public_profile`);
+  if (!p) return null;
+  return {
+    subscribers: num(p.subscriberCountNumber) ?? num(p.rough_num_free_subscribers_int) ?? null,
+    followers: num(p.followerCount) ?? null,
+  };
 }
 
 /* -------------------------------- Notes ---------------------------------- */
@@ -134,6 +234,10 @@ interface NotesFeedItem {
     handle?: string;
     /** Empty for a top-level Note; set on replies. */
     ancestor_path?: string;
+    reaction_count?: number;
+    restacks?: number;
+    /** Direct replies. */
+    children_count?: number;
   };
 }
 
@@ -158,13 +262,20 @@ export function parseSubstackNotes(feed: NotesFeed, fallbackHandle: string | nul
     const date = c.date ?? item.context?.timestamp;
     if (!date || Number.isNaN(Date.parse(date))) continue;
     const handle = c.handle ?? fallbackHandle;
-    notes.push({
+    const note: SubstackPost = {
       id: `note-${c.id}`,
       title: noteTitle(c.body),
       link: handle ? `https://substack.com/@${handle}/note/c-${c.id}` : `https://substack.com/note/c-${c.id}`,
       publishedAt: new Date(date).toISOString(),
       kind: 'note',
-    });
+    };
+    const reactions = num(c.reaction_count);
+    const restacks = num(c.restacks);
+    const comments = num(c.children_count);
+    if (reactions !== undefined) note.reactions = reactions;
+    if (restacks !== undefined) note.restacks = restacks;
+    if (comments !== undefined) note.comments = comments;
+    notes.push(note);
   }
   notes.sort((a, b) => (a.publishedAt < b.publishedAt ? 1 : a.publishedAt > b.publishedAt ? -1 : 0));
   return notes;

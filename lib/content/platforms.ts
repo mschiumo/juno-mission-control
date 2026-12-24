@@ -74,8 +74,8 @@ export const CONTENT_PLATFORMS: readonly ContentPlatform[] = [
     host: 'substack.com',
     color: '#FF6719',
     status: 'planned',
-    metrics: ['Posts', 'Subscribers', 'Open rate'],
-    source: 'Public RSS feed for posts · subscriber stats by manual entry later',
+    metrics: ['Subscribers', 'Followers', 'Posts & Notes', 'Likes', 'Comments', 'Restacks'],
+    source: 'Public endpoints, no login: RSS + archive for posts, profile feed for Notes, profile for subscriber counts · open rates are not public',
   },
   {
     id: 'x',

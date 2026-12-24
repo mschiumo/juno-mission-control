@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { SubstackStatus } from '@/app/api/content/substack/status/route';
+import type { SubstackPost } from '@/lib/content/substack';
+import type { SubstackDaily } from '@/lib/db/content-substack';
+import type { SubstackSummary } from '@/lib/content/substack-metrics';
 
 export interface UseSubstackStatus {
   status: SubstackStatus | null;
@@ -94,4 +97,52 @@ export function useSubstackStatus(): UseSubstackStatus {
   }, [refresh]);
 
   return { status, loading, busy, message, error, refresh, connect, syncNow, disconnect };
+}
+
+/* ------------------------------- metrics --------------------------------- */
+
+export interface SubstackMetricsPayload {
+  connected: boolean;
+  publicationUrl?: string;
+  title?: string | null;
+  handle?: string | null;
+  profileUrl?: string | null;
+  notesTracked?: boolean;
+  lastSyncAt?: string | null;
+  lastSyncStatus?: 'ok' | 'error' | null;
+  lastSyncError?: string | null;
+  /** True when this request re-read Substack because the data was stale. */
+  refreshed?: boolean;
+  daily: SubstackDaily[];
+  items: SubstackPost[];
+  summary: SubstackSummary | null;
+}
+
+export interface UseSubstackMetrics {
+  data: SubstackMetricsPayload | null;
+  loading: boolean;
+  refresh: () => Promise<void>;
+}
+
+export function useSubstackMetrics(days = 30): UseSubstackMetrics {
+  const [data, setData] = useState<SubstackMetricsPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const refresh = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/content/substack/metrics?days=${days}&_t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(String(res.status));
+      setData((await res.json()) as SubstackMetricsPayload);
+    } catch {
+      setData(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [days]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  return { data, loading, refresh };
 }
