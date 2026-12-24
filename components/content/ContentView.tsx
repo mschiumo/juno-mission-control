@@ -29,6 +29,7 @@ import ThreadsOverview from './ThreadsOverview';
 import { useInstagramMetrics } from './use-instagram';
 import { useMjswritesMetrics } from './use-mjswrites';
 import { useThreadsMetrics } from './use-threads';
+import { usePosting } from './use-posting';
 
 type ContentSubView = 'overview' | 'calendar' | 'ideas' | 'generator' | 'platforms';
 
@@ -56,9 +57,13 @@ export default function ContentView() {
   // The blog's traffic, straight from the Analytics pipeline (nothing to connect).
   const mjswrites = useMjswritesMetrics(30);
   const threads = useThreadsMetrics(30);
+  // Did a post go out on each platform today? Judged from the cached post
+  // lists on load; the Platforms cards re-run it after a sync.
+  const posting = usePosting();
   const liveLabels = [
     instagram.data?.connected ? 'Instagram' : null,
     threads.data?.connected ? 'Threads' : null,
+    posting.data?.today.platforms.some((p) => p.id === 'substack' && p.connected) ? 'Substack' : null,
     mjswrites.data?.tracked ? 'MJSWrites' : null,
   ].filter(Boolean) as string[];
 
@@ -131,7 +136,7 @@ export default function ContentView() {
         <ThreadsOverview metrics={threads} fallback={<ContentOverview scope="threads" />} />
       )}
       {view === 'overview' && scope !== 'instagram' && scope !== 'mjswrites' && scope !== 'threads' && (
-        <ContentOverview scope={scope} instagram={instagram.data} mjswrites={mjswrites.data} threads={threads.data} />
+        <ContentOverview scope={scope} instagram={instagram.data} mjswrites={mjswrites.data} threads={threads.data} posting={posting} />
       )}
       {view === 'calendar' && <ContentCalendar scope={scope} />}
       {view === 'ideas' && <ContentIdeas scope={scope} />}
@@ -139,8 +144,9 @@ export default function ContentView() {
       {view === 'platforms' && (
         <ContentPlatforms
           scope={scope}
-          onInstagramSynced={() => void instagram.refresh()}
-          onThreadsSynced={() => void threads.refresh()}
+          onInstagramSynced={() => { void instagram.refresh(); void posting.refresh(); }}
+          onThreadsSynced={() => { void threads.refresh(); void posting.refresh(); }}
+          onSubstackSynced={() => void posting.refresh()}
           mjswrites={mjswrites.data}
         />
       )}

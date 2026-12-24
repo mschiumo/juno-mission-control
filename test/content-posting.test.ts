@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest';
+import {
+  etDateOf,
+  evaluatePostingDay,
+  isNativeThreadsPost,
+  isThreadsCrossPost,
+  postingStreak,
+} from '@/lib/content/posting';
+import type { InstagramMedia } from '@/lib/content/instagram';
+import type { ThreadsMedia } from '@/lib/content/threads';
+import type { SubstackPost } from '@/lib/content/substack';
+import { isPlatformPostHabit, isPostContentHabit } from '@/lib/habit-sync';
+import { normalizeSubstackUrl, parseSubstackFeed, parseSubstackTitle } from '@/lib/content/substack';
+
+function ig(id: string, timestamp: string, caption: string | null, mediaType: InstagramMedia['mediaType'] = 'VIDEO'): InstagramMedia {
+  return { id, mediaType, caption, mediaUrl: null, thumbnailUrl: null, permalink: `https://www.instagram.com/p/${id}/`, timestamp, likeCount: 0, commentsCount: 0 } as InstagramMedia;
+}
+function th(id: string, timestamp: string, text: string | null, mediaType: ThreadsMedia['mediaType'] = 'TEXT_POST'): ThreadsMedia {
+  return { id, mediaType, text, mediaUrl: null, thumbnailUrl: null, permalink: `https://www.threads.com/@x/post/${id}`, timestamp, isQuotePost: false };
+}
+
+// Shapes taken from real @poetrybymjs data: a Reel shared to Threads lands
+// 6 seconds later with the same caption; native Threads posts are text.
+const reel = ig('r1', '2026-12-22T22:27:08+0000', 'shattered dreams become fodder for rebirth…\n\nFor anyone rebuilding. #poetry');
+const mirrored = th('t1', '2026-12-22T22:27:14+0000', 'shattered dreams become fodder for rebirth…\n\nFor anyone rebuilding. #poetry', 'VIDEO');
+const nativeText = th('t2', '2026-12-22T22:34:02+0000', 'I trust with each breath that fate’s gentle hand is near');
+const nativeTextClose = th('t3', '2026-12-22T22:29:00+0000', '2027 is my year. Claim it.');
+const repost = th('t4', '2026-12-22T21:23:00+0000', '', 'REPOST_FACADE');
+
+describe('Threads cross-post detection', () => {
+  it('flags a media post that mirrors an Instagram post by time and caption', () => {
+    expect(isThreadsCrossPost(mirrored, [reel])).toBe(true);
+  });
+  it('never flags a text post, even seconds after an Instagram post', () => {
+    expect(isThreadsCrossPost(nativeTextClose, [reel])).toBe(false);
+    expect(isThreadsCrossPost(nativeText, [reel])).toBe(false);
+  });
+  it('flags a media post within two minutes when a caption is missing', () => {
+    const silent = th('t5', '2026-12-22T22:27:30+0000', null, 'IMAGE');
+    expect(isThreadsCrossPost(silent, [reel])).toBe(true);
+    const later = th('t6', '2026-12-22T22:35:00+0000', null, 'IMAGE');
+    expect(isThreadsCrossPost(later, [reel])).toBe(false);
+  });
+  it('leaves a Threads-native media post alone when its caption differs', () => {
+    const own = th('t7', '2026-12-22T22:28:00+0000', 'behind the scenes of today’s reel', 'IMAGE');
+    expect(isThreadsCrossPost(own, [reel])).toBe(false);
+  });
+  it('excludes reposts', () => {
+    expect(isNativeThreadsPost(repost, [])).toBe(false);
+    expect(isNativeThreadsPost(nativeText, [reel])).toBe(true);
+  });
+});
+
+describe('etDateOf', () => {
+  it('buckets by the America/New_York calendar day', () => {
+    expect(etDateOf('2026-12-23T01:45:00+0000')).toBe('2026-12-22'); // 8:45 PM ET
+    expect(etDateOf('2026-12-23T05:30:00+0000')).toBe('2026-12-23'); // 12:30 AM ET
+    expect(etDateOf('not a date')).toBeNull();
+  });
+});
+
+describe('evaluatePostingDay', () => {
+  const sub: SubstackPost = { id: 's1', title: 'On rebuilding', link: 'https://poetrybymjs.substack.com/p/on-rebuilding', publishedAt: '2026-12-22T15:00:00.000Z' };
+  const sources = {
+    instagram: { connected: true, media: [reel, ig('r0', '2026-12-21T23:39:00+0000', 'yesterday', 'IMAGE')] },
+    threads: { connected: true, media: [mirrored, nativeText, nativeTextClose, repost] },
+    substack: { connected: true, posts: [sub] },
+  };
+
+  it('counts each platform in its own context and completes when every required one posted', () => {
+    const day = evaluatePostingDay('2026-12-22', sources);
+    const byId = Object.fromEntries(day.platforms.map((p) => [p.id, p]));
+    expect(byId.instagram.count).toBe(1);
+    expect(byId.threads.count).toBe(2); // two native text posts
+    expect(byId.threads.excluded).toBe(2); // the mirror + the repost
+    expect(byId.substack.count).toBe(1);
+    expect(byId.substack.posts[0].title).toBe('On rebuilding');
+    expect(day.requiredCount).toBe(3);
+    expect(day.postedCount).toBe(3);
+    expect(day.complete).toBe(true);
+  });
+  it('is incomplete when a required, connected platform has nothing', () => {
+    const day = evaluatePostingDay('2026-12-22', { ...sources, substack: { connected: true, posts: [] } });
+    expect(day.complete).toBe(false);
+    expect(day.postedCount).toBe(2);
+  });
+  it('ignores platforms that are not required or not connected', () => {
+    const notRequired = evaluatePostingDay('2026-12-22', { ...sources, substack: { connected: true, posts: [] } }, { required: ['instagram', 'threads'] });
+    expect(notRequired.complete).toBe(true);
+    expect(notRequired.requiredCount).toBe(2);
+    const notConnected = evaluatePostingDay('2026-12-22', { ...sources, substack: { connected: false, posts: [] } });
+    expect(notConnected.complete).toBe(true);
+    expect(notConnected.platforms.find((p) => p.id === 'substack')?.connected).toBe(false);
+  });
+  it('is never complete with nothing required', () => {
+    expect(evaluatePostingDay('2026-12-22', sources, { required: [] }).complete).toBe(false);
+  });
+  it('titles Instagram posts from the first caption line', () => {
+    const day = evaluatePostingDay('2026-12-22', sources);
+    expect(day.platforms[0].posts[0].title).toBe('shattered dreams become fodder for rebirth…');
+  });
+});
+
+describe('postingStreak', () => {
+  const d = (date: string, complete: boolean) => ({ date, complete });
+  it('counts back from today when today is complete', () => {
+    expect(postingStreak([d('2026-12-20', true), d('2026-12-21', true), d('2026-12-22', true)], '2026-12-22')).toBe(3);
+  });
+  it('counts back from yesterday while today is still open', () => {
+    expect(postingStreak([d('2026-12-20', true), d('2026-12-21', true), d('2026-12-22', false)], '2026-12-22')).toBe(2);
+  });
+  it('breaks on a missed day', () => {
+    expect(postingStreak([d('2026-12-19', true), d('2026-12-20', false), d('2026-12-21', true)], '2026-12-22')).toBe(1);
+    expect(postingStreak([], '2026-12-22')).toBe(0);
+  });
+});
+
+describe('posting habit matchers', () => {
+  it('matches the combined habit by id or name only', () => {
+    expect(isPostContentHabit({ id: 'post-content', name: 'x' })).toBe(true);
+    expect(isPostContentHabit({ id: 'habit_1', name: '📣 Post Content' })).toBe(true);
+    expect(isPostContentHabit({ id: 'habit_2', name: 'Instagram post' })).toBe(false);
+    expect(isPostContentHabit({ id: 'habit_3', name: 'Post' })).toBe(false);
+  });
+  it('matches a platform habit by platform + "post", never the combined one', () => {
+    expect(isPlatformPostHabit('instagram', { id: 'post-instagram', name: 'x' })).toBe(true);
+    expect(isPlatformPostHabit('instagram', { id: 'habit_1', name: '📸 Instagram post' })).toBe(true);
+    expect(isPlatformPostHabit('threads', { id: 'habit_2', name: 'Post on Threads' })).toBe(true);
+    expect(isPlatformPostHabit('instagram', { id: 'habit_3', name: 'Post Content' })).toBe(false);
+    expect(isPlatformPostHabit('instagram', { id: 'habit_4', name: '@poetrybymjs post' })).toBe(false);
+    expect(isPlatformPostHabit('substack', { id: 'habit_5', name: 'Instagram post' })).toBe(false);
+  });
+});
+
+describe('Substack feed', () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title><![CDATA[Poetry by MJS]]></title><link>https://poetrybymjs.substack.com</link>
+<item><title><![CDATA[On rebuilding]]></title><link>https://poetrybymjs.substack.com/p/on-rebuilding</link><guid isPermaLink="false">https://poetrybymjs.substack.com/p/on-rebuilding</guid><pubDate>Mon, 22 Dec 2026 15:00:00 GMT</pubDate><description><![CDATA[<p>hi</p>]]></description></item>
+<item><title>Older &amp; wiser</title><link>https://poetrybymjs.substack.com/p/older</link><pubDate>Sun, 14 Dec 2026 12:00:00 GMT</pubDate></item>
+</channel></rss>`;
+  it('parses the channel title and items newest first', () => {
+    expect(parseSubstackTitle(xml)).toBe('Poetry by MJS');
+    const posts = parseSubstackFeed(xml);
+    expect(posts.map((p) => p.title)).toEqual(['On rebuilding', 'Older & wiser']);
+    expect(posts[0].publishedAt).toBe('2026-12-22T15:00:00.000Z');
+    expect(posts[1].id).toBe('https://poetrybymjs.substack.com/p/older'); // link when there is no guid
+  });
+  it('normalises handles, hosts and custom domains', () => {
+    expect(normalizeSubstackUrl('poetrybymjs')).toBe('https://poetrybymjs.substack.com');
+    expect(normalizeSubstackUrl('https://poetrybymjs.substack.com/p/hello?x=1')).toBe('https://poetrybymjs.substack.com');
+    expect(normalizeSubstackUrl('newsletter.example.com/')).toBe('https://newsletter.example.com');
+    expect(normalizeSubstackUrl('')).toBeNull();
+    expect(normalizeSubstackUrl('not a url at all')).toBeNull();
+  });
+});

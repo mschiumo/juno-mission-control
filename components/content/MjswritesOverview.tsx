@@ -21,8 +21,8 @@ export function mjswritesRows(data: MjswritesMetricsPayload | null) {
   return (data?.days ?? []).map((d) => ({ date: d.date, views: d.views, visitors: d.visitors }));
 }
 
-/** Analytics tab, blog side: the same numbers with the full feed and filters. */
-export const ANALYTICS_MJSWRITES_HREF = '/?tab=analytics&site=mjswrites';
+/** The blog itself — the Content tab is the only place its numbers are shown. */
+export const MJSWRITES_SITE_HREF = 'https://mjswrites.com';
 
 /**
  * Overview, scoped to MJSWrites, on the Analytics tab's data. The blog has
@@ -95,8 +95,8 @@ export default function MjswritesOverview({ metrics, fallback }: { metrics: UseM
         title="Where readers come from · 30d"
         icon={<Globe className="w-4 h-4" />}
         action={
-          <a href={ANALYTICS_MJSWRITES_HREF} className="text-[11px] inline-flex items-center gap-1" style={{ color: 'var(--accent)' }}>
-            Full analytics <ExternalLink className="w-3 h-3" />
+          <a href={MJSWRITES_SITE_HREF} target="_blank" rel="noreferrer" className="text-[11px] inline-flex items-center gap-1" style={{ color: 'var(--accent)' }}>
+            Open site <ExternalLink className="w-3 h-3" />
           </a>
         }
       >

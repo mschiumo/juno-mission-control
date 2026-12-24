@@ -5,13 +5,13 @@ import type { ContentPlatform } from '@/lib/content/platforms';
 import { formatCompact } from '@/lib/content/instagram-metrics';
 import { PlatformIcon } from './wireframe';
 import { relativeTime } from './use-instagram';
-import { ANALYTICS_MJSWRITES_HREF } from './MjswritesOverview';
+import { MJSWRITES_SITE_HREF } from './MjswritesOverview';
 import type { MjswritesMetricsPayload } from './use-mjswrites';
 
 /**
  * The MJSWrites card on Content → Platforms. There is nothing to connect:
  * the blog's own tracker already writes to the Analytics pipeline, so this
- * card reports what is flowing and links to the full Analytics view.
+ * card reports what is flowing; the full numbers are on Content → Overview.
  */
 export default function MjswritesPlatformCard({ platform, metrics }: { platform: ContentPlatform; metrics: MjswritesMetricsPayload | null }) {
   const live = !!metrics?.tracked;
@@ -69,11 +69,13 @@ export default function MjswritesPlatformCard({ platform, metrics }: { platform:
         </div>
         <div className="mt-auto pt-1 flex flex-wrap items-center gap-2">
           <a
-            href={ANALYTICS_MJSWRITES_HREF}
+            href={MJSWRITES_SITE_HREF}
+            target="_blank"
+            rel="noreferrer"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
             style={{ color: 'var(--text-secondary)', border: '1px solid var(--border-default)', background: 'transparent' }}
           >
-            <ExternalLink className="w-3.5 h-3.5" /> Open in Analytics
+            <ExternalLink className="w-3.5 h-3.5" /> Open site
           </a>
           <span className="ml-auto text-[10.5px] inline-flex items-center gap-1" style={{ color: 'var(--text-tertiary)' }}>
             <Activity className="w-3 h-3" /> {live ? `last event ${relativeTime(metrics?.lastEventAt)}` : 'no data'}
