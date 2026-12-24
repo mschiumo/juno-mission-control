@@ -60,7 +60,7 @@ export default function SubstackPlatformCard({ platform, onSynced }: { platform:
             </div>
             <div className="min-w-0">
               <p className="text-sm font-medium truncate" style={{ color: 'var(--text-primary)' }}>{status?.title || host}</p>
-              <p className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>Public feed · posts only</p>
+              <p className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>{status?.notesTracked ? 'Public feed · posts and Notes' : 'Public feed · posts only (Notes need a profile link)'}</p>
             </div>
           </div>
         ) : (

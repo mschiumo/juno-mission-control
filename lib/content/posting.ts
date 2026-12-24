@@ -13,7 +13,8 @@
  *              Instagram. The API has no field for the latter, but a cross-post
  *              always lands within seconds of its Instagram original with the
  *              same caption, so it is matched by time + caption.
- *   Substack   items in the publication's RSS feed.
+ *   Substack   newsletter posts from the publication's RSS feed, and the
+ *              author's Notes from their public profile feed.
  *
  * Pure: no I/O, so the rules are unit-tested against real post shapes.
  */
@@ -181,7 +182,7 @@ export function evaluatePostingDay(
       connected: !!sources.substack?.connected,
       required,
       count: todays.length,
-      posts: todays.map((p) => ({ id: p.id, title: p.title, permalink: p.link, timestamp: p.publishedAt })),
+      posts: todays.map((p) => ({ id: p.id, title: p.kind === 'note' ? `Note · ${p.title}` : p.title, permalink: p.link, timestamp: p.publishedAt })),
       excluded: 0,
     };
   });

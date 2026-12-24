@@ -70,9 +70,9 @@ export function useSubstackStatus(): UseSubstackStatus {
     setError(null);
     try {
       const res = await fetch('/api/content/substack/sync', { method: 'POST' });
-      const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; postsUpdated?: number };
+      const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string; postsUpdated?: number; notesUpdated?: number; warning?: string };
       if (json.success) {
-        setMessage(`Feed read · ${json.postsUpdated ?? 0} posts`);
+        setMessage(`Feed read · ${json.postsUpdated ?? 0} posts · ${json.notesUpdated ?? 0} notes${json.warning ? ` · ${json.warning}` : ''}`);
         return true;
       }
       setError(json.error ?? 'Sync failed');

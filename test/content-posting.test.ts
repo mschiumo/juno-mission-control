@@ -10,7 +10,7 @@ import type { InstagramMedia } from '@/lib/content/instagram';
 import type { ThreadsMedia } from '@/lib/content/threads';
 import type { SubstackPost } from '@/lib/content/substack';
 import { isPostContentHabit } from '@/lib/habit-sync';
-import { normalizeSubstackUrl, parseSubstackFeed, parseSubstackTitle, substackProfileHandle } from '@/lib/content/substack';
+import { normalizeSubstackUrl, parseSubstackFeed, parseSubstackNotes, parseSubstackTitle, substackProfileHandle } from '@/lib/content/substack';
 
 function ig(id: string, timestamp: string, caption: string | null, mediaType: InstagramMedia['mediaType'] = 'VIDEO'): InstagramMedia {
   return { id, mediaType, caption, mediaUrl: null, thumbnailUrl: null, permalink: `https://www.instagram.com/p/${id}/`, timestamp, likeCount: 0, commentsCount: 0 } as InstagramMedia;
@@ -146,6 +146,33 @@ describe('Substack feed', () => {
     expect(normalizeSubstackUrl('https://substack.com')).toBeNull(); // the network, not a publication
     expect(normalizeSubstackUrl('')).toBeNull();
     expect(normalizeSubstackUrl('not a url at all')).toBeNull();
+  });
+  it('keeps top-level Notes from the profile feed and drops replies and posts', () => {
+    const feed = {
+      items: [
+        { type: 'comment', context: { type: 'note', timestamp: '2026-12-24T20:47:59.389Z' }, comment: { id: 421459123, body: 'Channeling gratitude today. Big things coming in 2027. ', date: '2026-12-24T20:47:59.389Z', handle: 'michaeljschiuma', ancestor_path: '' } },
+        { type: 'comment', context: { type: 'note' }, comment: { id: 5, body: 'a reply', date: '2026-12-24T21:00:00.000Z', handle: 'michaeljschiuma', ancestor_path: '421459123' } },
+        { type: 'post', context: { type: 'post' }, post: { id: 1 } },
+        { type: 'comment', context: { type: 'comment' }, comment: { id: 6, body: 'comment on a post', date: '2026-12-24T21:30:00.000Z', handle: 'michaeljschiuma', ancestor_path: '' } },
+      ],
+    };
+    const notes = parseSubstackNotes(feed);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toEqual({
+      id: 'note-421459123',
+      title: 'Channeling gratitude today. Big things coming in 2027.',
+      link: 'https://substack.com/@michaeljschiuma/note/c-421459123',
+      publishedAt: '2026-12-24T20:47:59.389Z',
+      kind: 'note',
+    });
+  });
+  it('counts a Note toward the Substack day and labels it', () => {
+    const note: SubstackPost = { id: 'note-1', title: 'Channeling gratitude today.', link: 'https://substack.com/@x/note/c-1', publishedAt: '2026-12-24T20:47:59.389Z', kind: 'note' };
+    const day = evaluatePostingDay('2026-12-24', { substack: { connected: true, posts: [note] } }, { required: ['substack'] });
+    const sub = day.platforms.find((p) => p.id === 'substack')!;
+    expect(sub.count).toBe(1);
+    expect(sub.posts[0].title).toBe('Note · Channeling gratitude today.');
+    expect(day.complete).toBe(true);
   });
   it('pulls the handle out of a profile address', () => {
     expect(substackProfileHandle('https://substack.com/@michaeljschiuma')).toBe('michaeljschiuma');
