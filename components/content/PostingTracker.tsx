@@ -127,7 +127,7 @@ function PlatformRow({ row, required, onToggleRequired }: { row: PlatformPosting
           <span className="text-sm font-medium" style={{ color: 'var(--text-primary)' }}>{p.label}</span>
           <span className="text-[11px]" style={{ color: 'var(--text-tertiary)' }}>
             {!row.connected ? 'not connected' : posted ? `${row.count} post${row.count === 1 ? '' : 's'}` : 'nothing yet today'}
-            {row.excluded > 0 && ` · ${row.excluded} shared from Instagram ignored`}
+            {row.excluded > 0 && ` · ${row.excluded} ${row.excluded === 1 ? 'repost or Instagram share' : 'reposts or Instagram shares'} ignored`}
           </span>
         </div>
         {row.posts.length > 0 && (

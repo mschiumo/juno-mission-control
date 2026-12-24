@@ -63,6 +63,7 @@ export default function ContentView() {
   const liveLabels = [
     instagram.data?.connected ? 'Instagram' : null,
     threads.data?.connected ? 'Threads' : null,
+    posting.data?.today.platforms.some((p) => p.id === 'substack' && p.connected) ? 'Substack' : null,
     mjswrites.data?.tracked ? 'MJSWrites' : null,
   ].filter(Boolean) as string[];
 
