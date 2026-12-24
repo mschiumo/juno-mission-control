@@ -27,10 +27,12 @@ import InstagramOverview from './InstagramOverview';
 import MjswritesOverview from './MjswritesOverview';
 import ThreadsOverview from './ThreadsOverview';
 import TikTokOverview from './TikTokOverview';
+import SubstackOverview from './SubstackOverview';
 import { useInstagramMetrics } from './use-instagram';
 import { useMjswritesMetrics } from './use-mjswrites';
 import { useThreadsMetrics } from './use-threads';
 import { useTikTokMetrics } from './use-tiktok';
+import { useSubstackMetrics } from './use-substack';
 import { usePosting } from './use-posting';
 
 type ContentSubView = 'overview' | 'calendar' | 'ideas' | 'generator' | 'platforms';
@@ -60,6 +62,8 @@ export default function ContentView() {
   const mjswrites = useMjswritesMetrics(30);
   const threads = useThreadsMetrics(30);
   const tiktok = useTikTokMetrics(30);
+  // Public endpoints, re-read on open when stale: live without a login.
+  const substack = useSubstackMetrics(30);
   // Did a post go out on each platform today? Judged from the cached post
   // lists on load; the Platforms cards re-run it after a sync.
   const posting = usePosting();
@@ -67,7 +71,7 @@ export default function ContentView() {
     instagram.data?.connected ? 'Instagram' : null,
     threads.data?.connected ? 'Threads' : null,
     tiktok.data?.connected ? 'TikTok' : null,
-    posting.data?.today.platforms.some((p) => p.id === 'substack' && p.connected) ? 'Substack' : null,
+    substack.data?.connected ? 'Substack' : null,
     mjswrites.data?.tracked ? 'MJSWrites' : null,
   ].filter(Boolean) as string[];
 
@@ -142,8 +146,11 @@ export default function ContentView() {
       {view === 'overview' && scope === 'tiktok' && (
         <TikTokOverview metrics={tiktok} fallback={<ContentOverview scope="tiktok" />} />
       )}
-      {view === 'overview' && scope !== 'instagram' && scope !== 'mjswrites' && scope !== 'threads' && scope !== 'tiktok' && (
-        <ContentOverview scope={scope} instagram={instagram.data} mjswrites={mjswrites.data} threads={threads.data} tiktok={tiktok.data} posting={posting} />
+      {view === 'overview' && scope === 'substack' && (
+        <SubstackOverview metrics={substack} fallback={<ContentOverview scope="substack" />} />
+      )}
+      {view === 'overview' && scope !== 'instagram' && scope !== 'mjswrites' && scope !== 'threads' && scope !== 'tiktok' && scope !== 'substack' && (
+        <ContentOverview scope={scope} instagram={instagram.data} mjswrites={mjswrites.data} threads={threads.data} tiktok={tiktok.data} substack={substack.data} posting={posting} />
       )}
       {view === 'calendar' && <ContentCalendar scope={scope} />}
       {view === 'ideas' && <ContentIdeas scope={scope} />}
@@ -153,7 +160,7 @@ export default function ContentView() {
           scope={scope}
           onInstagramSynced={() => { void instagram.refresh(); void posting.refresh(); }}
           onThreadsSynced={() => { void threads.refresh(); void posting.refresh(); }}
-          onSubstackSynced={() => void posting.refresh()}
+          onSubstackSynced={() => { void substack.refresh(); void posting.refresh(); }}
           onTikTokSynced={() => { void tiktok.refresh(); void posting.refresh(); }}
           mjswrites={mjswrites.data}
         />

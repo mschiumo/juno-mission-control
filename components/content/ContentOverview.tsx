@@ -7,10 +7,12 @@ import { formatCompact, pctChange, rankInstagramMedia } from '@/lib/content/inst
 import { pageTitle, rankMjswritesPages } from '@/lib/content/mjswrites-metrics';
 import { rankThreadsMedia, threadTitle } from '@/lib/content/threads-metrics';
 import { rankTikTokVideos, tiktokTitle } from '@/lib/content/tiktok-metrics';
+import { rankSubstackItems, substackItemTitle } from '@/lib/content/substack-metrics';
 import type { InstagramMetricsPayload } from './use-instagram';
 import type { MjswritesMetricsPayload } from './use-mjswrites';
 import type { ThreadsMetricsPayload } from './use-threads';
 import type { TikTokMetricsPayload } from './use-tiktok';
+import type { SubstackMetricsPayload } from './use-substack';
 import type { UsePosting } from './use-posting';
 import PostingTracker from './PostingTracker';
 import InstagramReachChart, { InstagramChartLegend } from './InstagramReachChart';
@@ -19,6 +21,7 @@ import { overviewDelta, summarizeOverview } from '@/lib/content/overview-summary
 import { MJSWRITES_SERIES, mjswritesRows } from './MjswritesOverview';
 import { THREADS_EMPTY_NOTE, THREADS_SERIES, threadsRows } from './ThreadsOverview';
 import { TIKTOK_EMPTY_NOTE, TIKTOK_SERIES, VideoCover, tiktokRows } from './TikTokOverview';
+import { SUBSTACK_EMPTY_NOTE, SUBSTACK_SERIES, substackRows } from './SubstackOverview';
 
 /**
  * Overview — reach at a glance, scoped to one platform or all of them.
@@ -35,6 +38,7 @@ export default function ContentOverview({
   mjswrites,
   threads,
   tiktok,
+  substack,
   posting,
 }: {
   scope: ContentPlatformId | 'all';
@@ -42,19 +46,21 @@ export default function ContentOverview({
   mjswrites?: MjswritesMetricsPayload | null;
   threads?: ThreadsMetricsPayload | null;
   tiktok?: TikTokMetricsPayload | null;
+  substack?: SubstackMetricsPayload | null;
   posting?: UsePosting;
 }) {
   const ig = instagram?.connected && instagram.summary ? instagram.summary : null;
   const th = threads?.connected && threads.summary ? threads.summary : null;
   const tt = tiktok?.connected && tiktok.summary ? tiktok.summary : null;
+  const ss = substack?.connected && substack.summary ? substack.summary : null;
   const mw = mjswrites?.tracked ? mjswrites.summary : null;
   const platforms: ContentPlatform[] =
     scope === 'all' ? CONTENT_PLATFORMS.filter((p) => p.status !== 'deferred') : CONTENT_PLATFORMS.filter((p) => p.id === scope);
   const single = platforms.length === 1 ? platforms[0] : null;
-  const liveCount = (ig ? 1 : 0) + (th ? 1 : 0) + (tt ? 1 : 0) + (mw ? 1 : 0);
+  const liveCount = (ig ? 1 : 0) + (th ? 1 : 0) + (tt ? 1 : 0) + (ss ? 1 : 0) + (mw ? 1 : 0);
   const showLive = !single && liveCount > 0;
 
-  const summary = showLive ? summarizeOverview({ ig, th, mw, tt }) : [];
+  const summary = showLive ? summarizeOverview({ ig, th, mw, tt, ss }) : [];
 
   const igDelta = ig ? pctChange(ig.views7d, ig.views7dPrev) : null;
   const thDelta = th ? pctChange(th.views7d, th.views7dPrev) : null;
@@ -126,6 +132,13 @@ export default function ContentOverview({
                   <PlatformStripHeader id="tiktok" note="views gained · interactions gained" />
                   <DailyAreaChart rows={tiktokRows(tiktok ?? null)} series={TIKTOK_SERIES} gradientPrefix="tt-all" height={liveCount > 1 ? 170 : 240} emptyNote={TIKTOK_EMPTY_NOTE} />
                   <ChartLegend series={TIKTOK_SERIES} windowFrom={tt.window.from} windowTo={tt.window.to} />
+                </div>
+              )}
+              {ss && (
+                <div>
+                  <PlatformStripHeader id="substack" note="engagement · published" />
+                  <DailyAreaChart rows={substackRows(substack ?? null)} series={SUBSTACK_SERIES} gradientPrefix="ss-all" height={liveCount > 1 ? 170 : 240} emptyNote={SUBSTACK_EMPTY_NOTE} />
+                  <ChartLegend series={SUBSTACK_SERIES} />
                 </div>
               )}
               {mw && (
@@ -240,6 +253,33 @@ export default function ContentOverview({
                   )}
                 </div>
               )}
+              {ss && (
+                <div>
+                  <PlatformStripHeader id="substack" />
+                  {(substack?.items.length ?? 0) === 0 ? (
+                    <p className="text-[11px] py-3 text-center" style={{ color: 'var(--text-tertiary)' }}>Nothing read yet.</p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {rankSubstackItems(substack?.items ?? [], liveCount > 1 ? 3 : 5).map((p) => (
+                        <li key={p.id} className="flex items-center gap-3 p-2.5 rounded-lg" style={{ background: 'var(--surface-2)', border: '1px solid var(--border-subtle)' }}>
+                          <div className="w-10 h-10 rounded-md flex items-center justify-center flex-shrink-0" style={{ background: `${PLATFORM_BY_ID.substack.color}1f`, color: PLATFORM_BY_ID.substack.color }}>
+                            <PlatformIcon id="substack" className="w-4 h-4" />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs truncate" style={{ color: 'var(--text-primary)' }}>{substackItemTitle(p)}</p>
+                            <p className="text-[10.5px] truncate" style={{ color: 'var(--text-tertiary)' }}>
+                              {formatCompact(p.reactions ?? 0)} likes · {formatCompact(p.comments ?? 0)} comments · {formatCompact(p.restacks ?? 0)} restacks
+                            </p>
+                          </div>
+                          <a href={p.link} target="_blank" rel="noopener noreferrer" className="p-1 rounded" style={{ color: 'var(--text-tertiary)' }} aria-label="Open on Substack">
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
               {mw && (
                 <div>
                   <PlatformStripHeader id="mjswrites" />
@@ -310,9 +350,11 @@ export default function ContentOverview({
                       ? { status: 'Connected', audience: th.followers, views: th.views7d, clicks: th.clicks7d, delta: thDelta, audienceHint: 'followers' }
                       : p.id === 'tiktok' && tt
                         ? { status: 'Connected', audience: tt.followers, views: tt.views7d, clicks: null, delta: ttDelta, audienceHint: 'followers' }
-                        : p.id === 'mjswrites' && mw
-                          ? { status: 'Tracked · live', audience: mw.visitors7d, views: mw.views7d, clicks: mw.clicks7d, delta: mwDelta, audienceHint: 'visitors 7d' }
-                          : null;
+                        : p.id === 'substack' && ss
+                          ? { status: 'Linked · live', audience: ss.subscribers, views: null, clicks: null, delta: null, audienceHint: 'subscribers' }
+                          : p.id === 'mjswrites' && mw
+                            ? { status: 'Tracked · live', audience: mw.visitors7d, views: mw.views7d, clicks: mw.clicks7d, delta: mwDelta, audienceHint: 'visitors 7d' }
+                            : null;
                 return (
                   <tr key={p.id} style={{ borderTop: '1px solid var(--border-subtle)' }}>
                     <td className="py-2.5 pr-4">

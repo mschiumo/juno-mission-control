@@ -80,6 +80,9 @@
     "app/api/content/tiktok/sync/route.ts": {
       "maxDuration": 60
     },
+    "app/api/content/substack/metrics/route.ts": {
+      "maxDuration": 30
+    },
     "app/api/content/instagram/sync/route.ts": {
       "maxDuration": 60
     },
