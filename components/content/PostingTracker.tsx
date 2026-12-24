@@ -103,7 +103,7 @@ export default function PostingTracker({ posting }: { posting: UsePosting }) {
           <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-tertiary)' }}>
             Days run midnight to midnight ET. Checked nightly at 11 PM ET and whenever this tab opens; last check {relativeTime(today.checkedAt)}.
             The <span style={{ color: 'var(--text-secondary)' }}>Post Content</span> habit on the Dashboard completes once every required platform has a post.
-            Threads reposts and posts shared from Instagram are not counted as Threads posts.
+            Threads reposts and posts shared from Instagram are not counted as Threads posts. Substack counts newsletter posts and Notes.
           </p>
         </div>
       )}

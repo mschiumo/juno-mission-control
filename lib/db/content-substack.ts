@@ -21,6 +21,9 @@ export interface SubstackConnection {
   publicationUrl: string;
   /** Channel title from the feed, when it had one. */
   title: string | null;
+  /** Author's numeric profile id: enables Notes. Null when it could not be resolved. */
+  profileId?: number | null;
+  handle?: string | null;
   connectedAt: string;
   lastSyncAt?: string;
   lastSyncStatus?: 'ok' | 'error';
