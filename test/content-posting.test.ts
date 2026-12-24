@@ -9,8 +9,8 @@ import {
 import type { InstagramMedia } from '@/lib/content/instagram';
 import type { ThreadsMedia } from '@/lib/content/threads';
 import type { SubstackPost } from '@/lib/content/substack';
-import { isPlatformPostHabit, isPostContentHabit } from '@/lib/habit-sync';
-import { normalizeSubstackUrl, parseSubstackFeed, parseSubstackTitle } from '@/lib/content/substack';
+import { isPostContentHabit } from '@/lib/habit-sync';
+import { normalizeSubstackUrl, parseSubstackFeed, parseSubstackTitle, substackProfileHandle } from '@/lib/content/substack';
 
 function ig(id: string, timestamp: string, caption: string | null, mediaType: InstagramMedia['mediaType'] = 'VIDEO'): InstagramMedia {
   return { id, mediaType, caption, mediaUrl: null, thumbnailUrl: null, permalink: `https://www.instagram.com/p/${id}/`, timestamp, likeCount: 0, commentsCount: 0 } as InstagramMedia;
@@ -115,20 +115,13 @@ describe('postingStreak', () => {
   });
 });
 
-describe('posting habit matchers', () => {
-  it('matches the combined habit by id or name only', () => {
+describe('Post Content habit matcher', () => {
+  it('matches by id or exact name only, never other posting habits', () => {
     expect(isPostContentHabit({ id: 'post-content', name: 'x' })).toBe(true);
     expect(isPostContentHabit({ id: 'habit_1', name: '📣 Post Content' })).toBe(true);
-    expect(isPostContentHabit({ id: 'habit_2', name: 'Instagram post' })).toBe(false);
-    expect(isPostContentHabit({ id: 'habit_3', name: 'Post' })).toBe(false);
-  });
-  it('matches a platform habit by platform + "post", never the combined one', () => {
-    expect(isPlatformPostHabit('instagram', { id: 'post-instagram', name: 'x' })).toBe(true);
-    expect(isPlatformPostHabit('instagram', { id: 'habit_1', name: '📸 Instagram post' })).toBe(true);
-    expect(isPlatformPostHabit('threads', { id: 'habit_2', name: 'Post on Threads' })).toBe(true);
-    expect(isPlatformPostHabit('instagram', { id: 'habit_3', name: 'Post Content' })).toBe(false);
-    expect(isPlatformPostHabit('instagram', { id: 'habit_4', name: '@poetrybymjs post' })).toBe(false);
-    expect(isPlatformPostHabit('substack', { id: 'habit_5', name: 'Instagram post' })).toBe(false);
+    expect(isPostContentHabit({ id: 'habit_2', name: '@poetrybymjs post' })).toBe(false);
+    expect(isPostContentHabit({ id: 'habit_3', name: 'ConfluenceTrading Post' })).toBe(false);
+    expect(isPostContentHabit({ id: 'habit_4', name: 'Post' })).toBe(false);
   });
 });
 
@@ -144,11 +137,19 @@ describe('Substack feed', () => {
     expect(posts[0].publishedAt).toBe('2026-12-22T15:00:00.000Z');
     expect(posts[1].id).toBe('https://poetrybymjs.substack.com/p/older'); // link when there is no guid
   });
-  it('normalises handles, hosts and custom domains', () => {
+  it('normalises handles, hosts, profiles and custom domains', () => {
     expect(normalizeSubstackUrl('poetrybymjs')).toBe('https://poetrybymjs.substack.com');
     expect(normalizeSubstackUrl('https://poetrybymjs.substack.com/p/hello?x=1')).toBe('https://poetrybymjs.substack.com');
     expect(normalizeSubstackUrl('newsletter.example.com/')).toBe('https://newsletter.example.com');
+    expect(normalizeSubstackUrl('https://substack.com/@michaeljschiuma')).toBe('https://michaeljschiuma.substack.com');
+    expect(normalizeSubstackUrl('@michaeljschiuma')).toBe('https://michaeljschiuma.substack.com');
+    expect(normalizeSubstackUrl('https://substack.com')).toBeNull(); // the network, not a publication
     expect(normalizeSubstackUrl('')).toBeNull();
     expect(normalizeSubstackUrl('not a url at all')).toBeNull();
+  });
+  it('pulls the handle out of a profile address', () => {
+    expect(substackProfileHandle('https://substack.com/@michaeljschiuma')).toBe('michaeljschiuma');
+    expect(substackProfileHandle('www.substack.com/@MichaelJSchiuma?utm=x')).toBe('michaeljschiuma');
+    expect(substackProfileHandle('michaeljschiuma.substack.com')).toBeNull();
   });
 });

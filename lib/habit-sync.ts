@@ -93,26 +93,16 @@ export function isWriteHabit(h: Pick<HabitData, 'id' | 'name'>): boolean {
 
 // ── Content posting ↔ habits ────────────────────────────────────────────────
 //
-// The Content tab's posting tracker owns two kinds of habit: one per platform
-// ("Instagram post", "Threads post", "Substack post") and the combined "Post
-// Content", which is earned only when every required platform has a post for
-// the day. Like Strava, the tracker only ever completes — it never unchecks.
-
-export type PostingHabitPlatform = 'instagram' | 'threads' | 'substack';
+// The Content tab's posting tracker owns one habit, "Post Content": earned
+// when every required platform (Instagram, Threads, Substack…) has a post for
+// the day. The per-platform checks live on the Content tab itself, not as
+// habits. Like Strava, the tracker only ever completes — it never unchecks.
 
 /** The combined habit — a habit named Post Content / Content Post (emoji ignored). */
 export function isPostContentHabit(h: Pick<HabitData, 'id' | 'name'>): boolean {
   if (h.id === 'post-content') return true;
   const words = h.name.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
   return words === 'post content' || words === 'content post' || words === 'posting content';
-}
-
-/** The per-platform habit: a name that carries the platform and the word "post". */
-export function isPlatformPostHabit(platform: PostingHabitPlatform, h: Pick<HabitData, 'id' | 'name'>): boolean {
-  if (h.id === `post-${platform}`) return true;
-  if (isPostContentHabit(h)) return false;
-  const name = h.name.toLowerCase();
-  return name.includes(platform) && /\bpost/.test(name);
 }
 
 export interface HabitSeed {
@@ -134,21 +124,6 @@ export const POST_CONTENT_HABIT_SEED: HabitSeed = {
   frequency: 'daily',
   match: isPostContentHabit,
 };
-
-const PLATFORM_LABEL: Record<PostingHabitPlatform, string> = { instagram: 'Instagram', threads: 'Threads', substack: 'Substack' };
-const PLATFORM_ICON: Record<PostingHabitPlatform, string> = { instagram: '📸', threads: '🧵', substack: '📰' };
-
-export function platformPostHabitSeed(platform: PostingHabitPlatform): HabitSeed {
-  return {
-    id: `post-${platform}`,
-    name: `${PLATFORM_LABEL[platform]} post`,
-    icon: PLATFORM_ICON[platform],
-    target: 'Daily',
-    category: 'productivity',
-    frequency: 'daily',
-    match: (h) => isPlatformPostHabit(platform, h),
-  };
-}
 
 /**
  * Make sure the user's habit list has a habit for each seed (matched by id or

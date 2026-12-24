@@ -79,7 +79,7 @@ export default function SubstackPlatformCard({ platform, onSynced }: { platform:
             <input
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder="yourname or yourname.substack.com"
+              placeholder="yourname.substack.com or substack.com/@yourname"
               aria-label="Substack publication"
               className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg text-xs"
               style={{ background: 'var(--surface-2)', border: '1px solid var(--border-default)', color: 'var(--text-primary)' }}

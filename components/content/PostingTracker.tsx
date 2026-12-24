@@ -11,8 +11,8 @@ import type { UsePosting } from './use-posting';
  * "Posted today" — the posting tracker on Content → Overview. One row per
  * platform with today's posts (ET), a Required toggle per platform, the
  * streak of complete days, and the last two weeks as dots. The nightly check
- * at 11 PM ET credits the Habits card: each platform's "<Platform> post"
- * habit, and "Post Content" once every required platform has a post.
+ * at 11 PM ET credits one habit on the Dashboard, "Post Content", once every
+ * required platform has a post. The per-platform ticks live only here.
  */
 export default function PostingTracker({ posting }: { posting: UsePosting }) {
   const { data, loading, checking, error, checkNow, setRequired } = posting;
@@ -102,7 +102,7 @@ export default function PostingTracker({ posting }: { posting: UsePosting }) {
 
           <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-tertiary)' }}>
             Days run midnight to midnight ET. Checked nightly at 11 PM ET and whenever this tab opens; last check {relativeTime(today.checkedAt)}.
-            Each platform with a post completes its own habit on the Dashboard, and <span style={{ color: 'var(--text-secondary)' }}>Post Content</span> completes once every required platform has one.
+            The <span style={{ color: 'var(--text-secondary)' }}>Post Content</span> habit on the Dashboard completes once every required platform has a post.
             Threads reposts and posts shared from Instagram are not counted as Threads posts.
           </p>
         </div>
