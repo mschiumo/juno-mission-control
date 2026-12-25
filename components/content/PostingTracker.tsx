@@ -17,7 +17,7 @@ import type { UsePosting } from './use-posting';
 export default function PostingTracker({ posting }: { posting: UsePosting }) {
   const { data, loading, checking, error, checkNow, setRequired } = posting;
   const today = data?.today ?? null;
-  const connected = today?.platforms.filter((p) => p.connected) ?? [];
+  const connected = today?.platforms.filter((p) => p.connected && !p.informational) ?? [];
 
   const toggleRequired = (id: PostingPlatformId) => {
     if (!data) return;
@@ -104,6 +104,7 @@ export default function PostingTracker({ posting }: { posting: UsePosting }) {
             Days run midnight to midnight ET. Checked nightly at 11 PM ET and whenever this tab opens; last check {relativeTime(today.checkedAt)}.
             The <span style={{ color: 'var(--text-secondary)' }}>Post Content</span> habit on the Dashboard completes once every required platform has a post.
             Threads reposts and posts shared from Instagram are not counted as Threads posts. Substack counts newsletter posts and Notes.
+            MJSWrites posts are listed for reference and never required.
           </p>
         </div>
       )}
@@ -115,7 +116,7 @@ function PlatformRow({ row, required, onToggleRequired }: { row: PlatformPosting
   const p = PLATFORM_BY_ID[row.id];
   const posted = row.count > 0;
   const StatusIcon = !row.connected ? MinusCircle : posted ? CheckCircle2 : Circle;
-  const statusColor = !row.connected ? 'var(--text-disabled)' : posted ? 'var(--positive)' : required ? 'var(--warning)' : 'var(--text-tertiary)';
+  const statusColor = !row.connected ? 'var(--text-disabled)' : posted ? 'var(--positive)' : required && !row.informational ? 'var(--warning)' : 'var(--text-tertiary)';
   return (
     <li className="py-2.5 first:pt-0 last:pb-0 flex items-start gap-3" style={{ opacity: row.connected ? 1 : 0.55 }}>
       <StatusIcon className="w-4.5 h-4.5 mt-0.5 flex-shrink-0" style={{ color: statusColor, width: 18, height: 18 }} />
@@ -146,10 +147,16 @@ function PlatformRow({ row, required, onToggleRequired }: { row: PlatformPosting
           </ul>
         )}
       </div>
-      <label className="flex items-center gap-1.5 text-[10.5px] cursor-pointer select-none flex-shrink-0" style={{ color: 'var(--text-tertiary)' }} title="Count this platform toward a complete day">
-        <input type="checkbox" className="accent-[var(--accent)]" checked={required} onChange={onToggleRequired} disabled={!row.connected} />
-        Required
-      </label>
+      {row.informational ? (
+        <span className="text-[10.5px] flex-shrink-0 self-center" style={{ color: 'var(--text-tertiary)' }} title="Shown for reference; never counts toward the Post Content habit">
+          Not required
+        </span>
+      ) : (
+        <label className="flex items-center gap-1.5 text-[10.5px] cursor-pointer select-none flex-shrink-0" style={{ color: 'var(--text-tertiary)' }} title="Count this platform toward a complete day">
+          <input type="checkbox" className="accent-[var(--accent)]" checked={required} onChange={onToggleRequired} disabled={!row.connected} />
+          Required
+        </label>
+      )}
     </li>
   );
 }

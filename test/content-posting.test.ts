@@ -11,6 +11,7 @@ import type { ThreadsMedia } from '@/lib/content/threads';
 import type { SubstackPost } from '@/lib/content/substack';
 import { isPostContentHabit } from '@/lib/habit-sync';
 import { normalizeSubstackUrl, parseSubstackFeed, parseSubstackNotes, parseSubstackTitle, substackProfileHandle } from '@/lib/content/substack';
+import { mjswritesPostDate, parseMjswritesFeed } from '@/lib/content/mjswrites-feed';
 
 function ig(id: string, timestamp: string, caption: string | null, mediaType: InstagramMedia['mediaType'] = 'VIDEO'): InstagramMedia {
   return { id, mediaType, caption, mediaUrl: null, thumbnailUrl: null, permalink: `https://www.instagram.com/p/${id}/`, timestamp, likeCount: 0, commentsCount: 0 } as InstagramMedia;
@@ -190,5 +191,44 @@ describe('Substack feed', () => {
     expect(substackProfileHandle('https://substack.com/@michaeljschiuma')).toBe('michaeljschiuma');
     expect(substackProfileHandle('www.substack.com/@MichaelJSchiuma?utm=x')).toBe('michaeljschiuma');
     expect(substackProfileHandle('michaeljschiuma.substack.com')).toBeNull();
+  });
+});
+
+describe('MJSWrites posts in the tracker', () => {
+  const xml = `<?xml version="1.0"?><rss version="2.0"><channel><title>MJS Writes — The Journal</title>
+<item><title>steel and logic</title><link>https://mjswrites.com/blog/steel-and-logic/</link><guid isPermaLink="true">https://mjswrites.com/blog/steel-and-logic/</guid><pubDate>Thu, 24 Dec 2026 14:00:00 GMT</pubDate></item>
+<item><title>Time of the Year</title><link>https://mjswrites.com/blog/time-of-the-year/</link><guid isPermaLink="true">https://mjswrites.com/blog/time-of-the-year/</guid><pubDate>Thu, 24 Dec 2026 00:00:00 GMT</pubDate></item>
+</channel></rss>`;
+  const posts = parseMjswritesFeed(xml);
+
+  it('parses the blog feed and keeps a date-only post on its own calendar day', () => {
+    expect(posts.map((p) => p.title)).toEqual(['steel and logic', 'Time of the Year']);
+    expect(posts[0].dateOnly).toBe(false);
+    expect(posts[1].dateOnly).toBe(true);
+    expect(mjswritesPostDate(posts[0])).toBe('2026-12-24');
+    // Midnight UTC is 7 PM ET the evening before; a date-only post must not slide to Dec 23.
+    expect(mjswritesPostDate(posts[1])).toBe('2026-12-24');
+  });
+
+  it('shows blog posts but never requires them or counts them toward a complete day', () => {
+    const day = evaluatePostingDay('2026-12-24', { mjswrites: { connected: true, posts } }, { required: ['instagram', 'threads', 'tiktok', 'substack', 'mjswrites' as never] });
+    const row = day.platforms.find((p) => p.id === 'mjswrites')!;
+    expect(row.informational).toBe(true);
+    expect(row.required).toBe(false);
+    expect(row.count).toBe(2);
+    expect(row.posts[0].permalink).toBe('https://mjswrites.com/blog/steel-and-logic/');
+    expect(day.requiredCount).toBe(0);
+    expect(day.complete).toBe(false);
+  });
+
+  it('leaves a complete day complete when the blog has nothing', () => {
+    const day = evaluatePostingDay(
+      '2026-12-22',
+      { instagram: { connected: true, media: [reel] }, mjswrites: { connected: true, posts } },
+      { required: ['instagram'] },
+    );
+    expect(day.requiredCount).toBe(1);
+    expect(day.complete).toBe(true);
+    expect(day.platforms.find((p) => p.id === 'mjswrites')!.count).toBe(0);
   });
 });
