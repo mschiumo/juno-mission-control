@@ -18,6 +18,8 @@
  *              upload does not count).
  *   Substack   newsletter posts from the publication's RSS feed, and the
  *              author's Notes from their public profile feed.
+ *   MJSWrites  posts in mjswrites.com's RSS feed. Shown for reference only:
+ *              the blog is never required and never counts toward the habit.
  *
  * Pure: no I/O, so the rules are unit-tested against real post shapes.
  */
@@ -26,12 +28,20 @@ import type { InstagramMedia } from './instagram';
 import type { ThreadsMedia } from './threads';
 import type { TikTokVideo } from './tiktok';
 import type { SubstackPost } from './substack';
+import type { MjswritesPost } from './mjswrites-feed';
 
-export type PostingPlatformId = 'instagram' | 'threads' | 'tiktok' | 'substack';
-export const POSTING_PLATFORMS: readonly PostingPlatformId[] = ['instagram', 'threads', 'tiktok', 'substack'];
+export type PostingPlatformId = 'instagram' | 'threads' | 'tiktok' | 'substack' | 'mjswrites';
+/** Every row the tracker shows, in display order. */
+export const POSTING_PLATFORMS: readonly PostingPlatformId[] = ['instagram', 'threads', 'tiktok', 'substack', 'mjswrites'];
+/** The platforms that can be required for a complete day (MJSWrites is informational only). */
+export const HABIT_POSTING_PLATFORMS: readonly PostingPlatformId[] = ['instagram', 'threads', 'tiktok', 'substack'];
 
 export function isPostingPlatform(value: unknown): value is PostingPlatformId {
   return POSTING_PLATFORMS.includes(value as PostingPlatformId);
+}
+
+export function isHabitPostingPlatform(value: unknown): value is PostingPlatformId {
+  return HABIT_POSTING_PLATFORMS.includes(value as PostingPlatformId);
 }
 
 export interface PostingItem {
@@ -47,6 +57,8 @@ export interface PlatformPosting {
   connected: boolean;
   /** Counts toward the day being complete (only meaningful when connected). */
   required: boolean;
+  /** Shown for reference only; can never be required (MJSWrites). */
+  informational?: boolean;
   count: number;
   posts: PostingItem[];
   /** Posts on this day that were ignored (Threads reposts and cross-posts). */
@@ -70,7 +82,7 @@ export interface PostingSettings {
   required: PostingPlatformId[];
 }
 
-export const DEFAULT_POSTING_SETTINGS: PostingSettings = { required: [...POSTING_PLATFORMS] };
+export const DEFAULT_POSTING_SETTINGS: PostingSettings = { required: [...HABIT_POSTING_PLATFORMS] };
 
 /* ------------------------------- dates ----------------------------------- */
 
@@ -135,6 +147,12 @@ export interface PostingSources {
   threads?: { connected: boolean; media: readonly ThreadsMedia[] };
   tiktok?: { connected: boolean; videos: readonly TikTokVideo[] };
   substack?: { connected: boolean; posts: readonly SubstackPost[] };
+  mjswrites?: { connected: boolean; posts: readonly MjswritesPost[] };
+}
+
+/** A date-only feed item belongs to its calendar day, not to the ET evening before. */
+function mjswritesDateOf(p: Pick<MjswritesPost, 'publishedAt' | 'dateOnly'>): string | null {
+  return p.dateOnly ? p.publishedAt.slice(0, 10) : etDateOf(p.publishedAt);
 }
 
 function onDate<T>(items: readonly T[], date: string, at: (t: T) => string): T[] {
@@ -157,7 +175,19 @@ export function evaluatePostingDay(
 ): PostingDay {
   const igMedia = sources.instagram?.media ?? [];
   const platforms: PlatformPosting[] = POSTING_PLATFORMS.map((id) => {
-    const required = settings.required.includes(id);
+    const required = isHabitPostingPlatform(id) && settings.required.includes(id);
+    if (id === 'mjswrites') {
+      const todays = (sources.mjswrites?.posts ?? []).filter((p) => mjswritesDateOf(p) === date);
+      return {
+        id,
+        connected: !!sources.mjswrites?.connected,
+        required: false,
+        informational: true,
+        count: todays.length,
+        posts: todays.map((p) => ({ id: p.id, title: p.title, permalink: p.link, timestamp: p.publishedAt })),
+        excluded: 0,
+      };
+    }
     if (id === 'instagram') {
       const todays = onDate(igMedia, date, (m) => m.timestamp);
       return {
@@ -203,7 +233,7 @@ export function evaluatePostingDay(
     };
   });
 
-  const live = platforms.filter((p) => p.connected && p.required);
+  const live = platforms.filter((p) => p.connected && p.required && !p.informational);
   const posted = live.filter((p) => p.count > 0);
   return {
     date,

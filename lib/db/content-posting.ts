@@ -7,7 +7,7 @@
  */
 
 import { getRedisClient } from '@/lib/redis';
-import { DEFAULT_POSTING_SETTINGS, isPostingPlatform, type PostingDay, type PostingSettings } from '@/lib/content/posting';
+import { DEFAULT_POSTING_SETTINGS, isHabitPostingPlatform, type PostingDay, type PostingSettings } from '@/lib/content/posting';
 
 const SETTINGS = (userId: string) => `content:posting:settings:${userId}`;
 const DAYS = (userId: string) => `content:posting:days:${userId}`;
@@ -18,7 +18,7 @@ export async function getPostingSettings(userId: string): Promise<PostingSetting
   if (!raw) return { ...DEFAULT_POSTING_SETTINGS, required: [...DEFAULT_POSTING_SETTINGS.required] };
   try {
     const parsed = JSON.parse(raw) as Partial<PostingSettings>;
-    const required = Array.isArray(parsed.required) ? parsed.required.filter(isPostingPlatform) : [...DEFAULT_POSTING_SETTINGS.required];
+    const required = Array.isArray(parsed.required) ? parsed.required.filter(isHabitPostingPlatform) : [...DEFAULT_POSTING_SETTINGS.required];
     return { required };
   } catch {
     return { ...DEFAULT_POSTING_SETTINGS, required: [...DEFAULT_POSTING_SETTINGS.required] };
@@ -27,7 +27,7 @@ export async function getPostingSettings(userId: string): Promise<PostingSetting
 
 export async function savePostingSettings(userId: string, settings: PostingSettings): Promise<void> {
   const redis = await getRedisClient();
-  await redis.set(SETTINGS(userId), JSON.stringify({ required: settings.required.filter(isPostingPlatform) }));
+  await redis.set(SETTINGS(userId), JSON.stringify({ required: settings.required.filter(isHabitPostingPlatform) }));
 }
 
 export async function savePostingDay(userId: string, day: PostingDay): Promise<void> {

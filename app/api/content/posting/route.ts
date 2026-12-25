@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOwner } from '@/lib/auth-session';
-import { isPostingPlatform } from '@/lib/content/posting';
+import { isHabitPostingPlatform } from '@/lib/content/posting';
 import { checkPosting } from '@/lib/content/posting-sync';
 import { getPostingSettings, savePostingSettings } from '@/lib/db/content-posting';
 
@@ -38,7 +38,7 @@ export async function PATCH(request: NextRequest) {
   if (error) return error;
   try {
     const body = (await request.json().catch(() => ({}))) as { required?: unknown };
-    if (!Array.isArray(body.required) || !body.required.every(isPostingPlatform)) {
+    if (!Array.isArray(body.required) || !body.required.every(isHabitPostingPlatform)) {
       return NextResponse.json({ success: false, error: 'required must be a list of platform ids' }, { status: 400 });
     }
     const current = await getPostingSettings(userId);

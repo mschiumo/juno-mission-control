@@ -4,7 +4,7 @@
  *
  *   1. (optional) refresh the post lists: Instagram and Threads recent media
  *      without per-post insights (a light call each), TikTok's newest
- *      videos, Substack's feed
+ *      videos, Substack's feed, the MJSWrites blog feed (reference only)
  *   2. judge the day (ET) from the cached posts — see lib/content/posting.ts
  *   3. store the day and, when every required platform has a post, complete
  *      the "Post Content" habit (created the first time it is needed). The
@@ -24,6 +24,8 @@ import { ensureFreshTikTokToken } from '@/lib/content/tiktok-sync';
 import { getTikTokConnection, getTikTokVideos, mergeTikTokVideos } from '@/lib/db/content-tiktok';
 import { getSubstackConnection, getSubstackPosts } from '@/lib/db/content-substack';
 import { syncSubstack } from '@/lib/content/substack-sync';
+import { fetchMjswritesFeed } from '@/lib/content/mjswrites-feed';
+import { getMjswritesPosts, mergeMjswritesPosts } from '@/lib/db/content-mjswrites';
 import { getPostingDays, getPostingSettings, savePostingDay } from '@/lib/db/content-posting';
 import { evaluatePostingDay, postingStreak, type PostingDay, type PostingSettings } from '@/lib/content/posting';
 import { POST_CONTENT_HABIT_SEED, completeMatchingHabits, ensureHabitsExist, isPostContentHabit } from '@/lib/habit-sync';
@@ -89,6 +91,13 @@ async function refreshSources(userId: string): Promise<string[]> {
     const r = await syncSubstack(userId);
     if (r.status === 'error') warnings.push(`Substack feed could not be read: ${r.error}`);
   }
+
+  // The blog needs no connection; its feed is public and it is always shown.
+  try {
+    await mergeMjswritesPosts(userId, await fetchMjswritesFeed());
+  } catch (err) {
+    warnings.push(`MJSWrites feed could not be read: ${err instanceof Error ? err.message : String(err)}`);
+  }
   return warnings;
 }
 
@@ -108,7 +117,7 @@ export async function checkPosting(userId: string, { refresh = false, date }: { 
   const warnings = refresh ? await refreshSources(userId) : [];
   const day = date ?? getTodayInEST();
 
-  const [ig, th, tt, sub, igMedia, thMedia, ttVideos, subPosts, settings] = await Promise.all([
+  const [ig, th, tt, sub, igMedia, thMedia, ttVideos, subPosts, mjsPosts, settings] = await Promise.all([
     getInstagramConnection(userId),
     getThreadsConnection(userId),
     getTikTokConnection(userId),
@@ -117,6 +126,7 @@ export async function checkPosting(userId: string, { refresh = false, date }: { 
     getThreadsMedia(userId),
     getTikTokVideos(userId),
     getSubstackPosts(userId),
+    getMjswritesPosts(userId),
     getPostingSettings(userId),
   ]);
 
@@ -127,6 +137,7 @@ export async function checkPosting(userId: string, { refresh = false, date }: { 
       threads: { connected: !!th, media: thMedia },
       tiktok: { connected: !!tt, videos: ttVideos },
       substack: { connected: !!sub, posts: subPosts },
+      mjswrites: { connected: true, posts: mjsPosts },
     },
     settings,
   );
