@@ -28,6 +28,7 @@ import {
   Target,
   Link2,
   ArrowUpRight,
+  Inbox,
 } from 'lucide-react';
 import type { ActionItem, Category, Goal, GoalsData } from '@/lib/goals/types';
 import {
@@ -107,6 +108,9 @@ function orderForGrid(list: Goal[]): Goal[] {
   const sorted = sortGoals(list);
   return [...sorted.filter((g) => g.phase !== 'achieved'), ...sorted.filter((g) => g.phase === 'achieved')];
 }
+
+/** Not-started goals live in a collapsed Backlog under each section so the grid shows only live work. */
+const isBacklog = (g: Goal) => g.phase === 'not-started';
 
 function fmtDate(iso?: string): string {
   if (!iso) return '—';
@@ -656,6 +660,19 @@ export default function GoalGrid(props: GoalGridProps) {
     orderForGrid(list.filter((g) => matchesSearch(g, searchQuery) && (!hideDone || g.phase !== 'achieved' || g.id === expandedId)));
   const totalOpen = CATEGORY_ORDER.reduce((n, c) => n + goals[c].filter((g) => g.phase !== 'achieved').length, 0);
 
+  // Backlog open/closed per category (derived, not synced: a search or a deep link
+  // to a backlog goal shows that section without a click).
+  const [backlogOpen, setBacklogOpen] = useState<Set<Category>>(new Set());
+  const toggleBacklog = (cat: Category) =>
+    setBacklogOpen((s) => {
+      const n = new Set(s);
+      if (n.has(cat)) n.delete(cat);
+      else n.add(cat);
+      return n;
+    });
+  // A search reveals backlog matches without needing a click.
+  const searching = searchQuery.trim().length > 0;
+
   return (
     <div>
       {/* Controls */}
@@ -711,6 +728,9 @@ export default function GoalGrid(props: GoalGridProps) {
       <div className="space-y-8">
         {categories.map((cat) => {
           const list = visible(goals[cat]);
+          const live = list.filter((g) => !isBacklog(g));
+          const backlog = list.filter(isBacklog);
+          const showBacklog = searching || backlogOpen.has(cat) || backlog.some((g) => g.id === expandedId);
           const stats = getProgressStats(goals[cat]);
           return (
             <section key={cat}>
@@ -748,11 +768,43 @@ export default function GoalGrid(props: GoalGridProps) {
                 >
                   {searchQuery || (hideDone && goals[cat].length > 0) ? 'Nothing matches here' : `No ${categoryLabels[cat].toLowerCase()} goals yet — add one`}
                 </button>
+              ) : live.length === 0 ? (
+                <p className="rounded-xl py-5 text-sm text-center" style={{ border: '1px dashed var(--border-subtle)', color: 'var(--text-tertiary)' }}>
+                  Nothing in progress — pick something from the backlog and press Start.
+                </p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-                  {list.map((g) => (
+                  {live.map((g) => (
                     <GoalTile key={g.id} {...props} goal={g} expanded={expandedId === g.id} />
                   ))}
+                </div>
+              )}
+
+              {backlog.length > 0 && (
+                <div className="mt-3" data-backlog={cat}>
+                  <button
+                    onClick={() => toggleBacklog(cat)}
+                    className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors"
+                    style={{ background: 'var(--surface-2)', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' }}
+                    aria-expanded={showBacklog}
+                  >
+                    <Inbox className="w-3.5 h-3.5" style={{ color: 'var(--text-tertiary)' }} />
+                    Backlog
+                    <span className="text-[10px] tabular-nums px-1 rounded" style={{ background: 'var(--surface-3)', color: 'var(--text-tertiary)' }}>
+                      {backlog.length}
+                    </span>
+                    <span className="flex-1 text-left font-normal" style={{ color: 'var(--text-tertiary)' }}>
+                      not started yet
+                    </span>
+                    <ChevronDown className="w-3.5 h-3.5 transition-transform duration-200" style={{ transform: showBacklog ? 'rotate(180deg)' : 'none' }} />
+                  </button>
+                  {showBacklog && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 mt-3">
+                      {backlog.map((g) => (
+                        <GoalTile key={g.id} {...props} goal={g} expanded={expandedId === g.id} />
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </section>
