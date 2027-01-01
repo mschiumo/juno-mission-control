@@ -7,10 +7,14 @@
  * /api/vision-board/image/[id]. Seed photos are static files in /public.
  */
 
+export type VisionKind = 'photo' | 'note';
+
 export interface VisionPhoto {
   id: string;
-  /** Public path (`/vision-board/x.jpg`), external https URL, or `/api/vision-board/image/{id}`. */
-  src: string;
+  /** 'photo' (default) or 'note' — a text-only paper card; notes have no src and use `caption` as their text. */
+  kind?: VisionKind;
+  /** Public path (`/vision-board/x.jpg`), external https URL, or `/api/vision-board/image/{id}`. Absent for notes. */
+  src?: string;
   caption?: string;
   /** Natural pixel size — lets the masonry reserve the right height before the image loads. */
   w?: number;
@@ -29,6 +33,9 @@ export interface VisionBoardData {
 
 export const VISION_PHOTO_CAP = 60;
 export const VISION_CAPTION_MAX = 140;
+/** Note tiles lay out as a 3:2 card. */
+export const NOTE_W = 3;
+export const NOTE_H = 2;
 /** Max accepted upload payload (data URL length) — well under Vercel's 4.5 MB body cap. */
 export const VISION_UPLOAD_MAX_CHARS = 3_000_000;
 

@@ -25,42 +25,79 @@ import {
   Trash2,
   ChevronLeft,
   ChevronRight,
-  Maximize2,
   Loader2,
   Sparkles,
   Plus,
-  Move,
+  StickyNote,
 } from 'lucide-react';
-import { type VisionPhoto, VISION_CAPTION_MAX } from '@/lib/goals/vision-board';
+import { type VisionPhoto, VISION_CAPTION_MAX, NOTE_W, NOTE_H } from '@/lib/goals/vision-board';
 import { ConfirmDialog } from './GoalModals';
 
 // ── Layout ───────────────────────────────────────────────────────────────────
-// Pinterest-style masonry: N equal-width columns, each photo keeps its natural
-// aspect ratio and is placed in the currently shortest column (board order is
-// preserved left→right, top→bottom as closely as a masonry allows).
-const COL_MIN = 220; // px — target minimum column width
-const COL_MAX_COUNT = 5;
-const GAP = 12; // px
+// Collage = "justified rows": photos are laid left→right at a row's target
+// height, each at its own aspect ratio (never cropped); when a row is full it
+// is scaled so it spans the container exactly. Target heights cycle so rows
+// vary — tall rows make portraits into slim columns, short rows make
+// landscapes into wide strips — which gives the dense mosaic feel.
+const GAP = 4; // px
+const ROW_HEIGHTS = [210, 160, 260, 180, 230, 170];
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 const MAX_EDGE = 1800;
 
 type Dims = Record<string, { w: number; h: number }>;
-
-function aspect(p: VisionPhoto, dims: Dims): number {
-  const d = dims[p.id] ?? (p.w && p.h ? { w: p.w, h: p.h } : null);
-  return d ? d.h / d.w : 1;
+interface Placed {
+  photo: VisionPhoto;
+  w: number;
+  h: number;
 }
 
-function layoutColumns(photos: VisionPhoto[], cols: number, dims: Dims): VisionPhoto[][] {
-  const heights = new Array<number>(cols).fill(0);
-  const out: VisionPhoto[][] = Array.from({ length: cols }, () => []);
+/** width ÷ height */
+function ratioOf(p: VisionPhoto, dims: Dims): number {
+  if (p.kind === 'note') return NOTE_W / NOTE_H;
+  const d = dims[p.id] ?? (p.w && p.h ? { w: p.w, h: p.h } : null);
+  return d ? d.w / d.h : 1;
+}
+
+function rowTarget(rowIndex: number, width: number): number {
+  const scale = width < 560 ? 0.8 : width < 900 ? 0.85 : 1;
+  return ROW_HEIGHTS[rowIndex % ROW_HEIGHTS.length] * scale;
+}
+
+/** Narrow containers cap tiles per row, otherwise a portrait beside two landscapes shrinks to a sliver. */
+function maxPerRow(width: number): number {
+  return width < 560 ? 2 : width < 900 ? 3 : 8;
+}
+
+function layoutRows(photos: VisionPhoto[], width: number, dims: Dims): Placed[][] {
+  if (width <= 0 || photos.length === 0) return [];
+  const rows: Placed[][] = [];
+  let cur: VisionPhoto[] = [];
+  let sum = 0;
+  const flush = (h: number) => {
+    const gaps = GAP * (cur.length - 1);
+    const row: Placed[] = cur.map((p) => ({ photo: p, w: ratioOf(p, dims) * h, h }));
+    // Absorb float drift into the last tile so the row spans exactly `width`.
+    const used = row.slice(0, -1).reduce((a, t) => a + t.w, 0) + gaps;
+    if (row.length && used + row[row.length - 1].w > width - 0.5) row[row.length - 1].w = Math.max(24, width - used);
+    rows.push(row);
+    cur = [];
+    sum = 0;
+  };
   for (const p of photos) {
-    let c = 0;
-    for (let i = 1; i < cols; i++) if (heights[i] < heights[c] - 1e-6) c = i;
-    out[c].push(p);
-    heights[c] += aspect(p, dims) + 0.06; // + gap, in column-width units
+    cur.push(p);
+    sum += ratioOf(p, dims);
+    const target = rowTarget(rows.length, width);
+    if (sum * target + GAP * (cur.length - 1) >= width || cur.length >= maxPerRow(width)) {
+      flush((width - GAP * (cur.length - 1)) / sum);
+    }
   }
-  return out;
+  if (cur.length) {
+    const target = rowTarget(rows.length, width);
+    const full = (width - GAP * (cur.length - 1)) / sum;
+    // A sparse last row is justified only if that doesn't blow it up.
+    flush(full <= target * 1.5 ? full : target);
+  }
+  return rows;
 }
 
 /** Downscale + re-encode a picked file in the browser so uploads stay small. */
@@ -98,16 +135,71 @@ function useContainerWidth() {
   return { ref, width };
 }
 
+/** Small stable hash so each tile's sticker sits/tilts the same way every render. */
+function hash(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return Math.abs(h);
+}
+
+const PAPER = ['#f5f0e6', '#ffffff', '#f0ebe0'];
+
+// ── Sticker caption ──────────────────────────────────────────────────────────
+
+function Sticker({ id, text, tileW, tileH, interactive, onClick }: { id: string; text: string; tileW: number; tileH: number; interactive: boolean; onClick?: () => void }) {
+  const k = hash(id);
+  const corner = k % 3; // 0 bottom-left, 1 top-right, 2 bottom-right
+  const tilt = ((k % 7) - 3) * 0.8; // −2.4° … 2.4°
+  // Scale with the tile's smaller side so slim tiles get a small label, and
+  // keep one line (ellipsised) on narrow tiles so the photo stays visible.
+  const font = Math.max(9, Math.min(14, Math.min(tileH * 0.065, tileW * 0.075)));
+  const narrow = tileW < 190;
+  const pos: React.CSSProperties =
+    corner === 0 ? { left: 6, bottom: 6 } : corner === 1 ? { right: 6, top: 6 } : { right: 6, bottom: 6 };
+  return (
+    <div className={`absolute ${interactive ? 'pointer-events-auto' : 'pointer-events-none'}`} style={{ ...pos, maxWidth: Math.max(60, tileW * (narrow ? 0.88 : 0.7)), transform: `rotate(${tilt}deg)` }}>
+      <button
+        type="button"
+        tabIndex={interactive ? 0 : -1}
+        onPointerDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClick?.();
+        }}
+        className="block text-left max-w-full"
+        style={{
+          background: PAPER[k % PAPER.length],
+          color: '#17191c',
+          padding: `${font * 0.3}px ${font * 0.6}px`,
+          fontSize: font,
+          lineHeight: 1.25,
+          fontFamily: 'Georgia, "Times New Roman", serif',
+          fontWeight: 600,
+          letterSpacing: '0.01em',
+          borderRadius: 2,
+          boxShadow: '0 2px 6px rgba(0,0,0,0.35), 0 0 0 1px rgba(0,0,0,0.05)',
+          cursor: interactive ? 'text' : 'default',
+          whiteSpace: narrow ? 'nowrap' : 'normal',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+        }}
+      >
+        {text}
+      </button>
+    </div>
+  );
+}
+
 // ── Tile ─────────────────────────────────────────────────────────────────────
 
 interface TileProps {
-  photo: VisionPhoto;
-  ratio: number;
+  placed: Placed;
   editing: boolean;
   isOver: boolean;
   captionEdit: { id: string; value: string } | null;
   setCaptionEdit: (v: { id: string; value: string } | null) => void;
-  onSaveCaption: (id: string, caption: string) => void;
+  onSaveCaption: (photo: VisionPhoto, caption: string) => void;
   onRemove: (photo: VisionPhoto) => void;
   onOpen: (photo: VisionPhoto) => void;
   /** False right after a drop, so the click that can follow a drag doesn't open the lightbox. */
@@ -115,15 +207,19 @@ interface TileProps {
   onMeasure: (photo: VisionPhoto, w: number, h: number) => void;
 }
 
-function Tile({ photo, ratio, editing, isOver, captionEdit, setCaptionEdit, onSaveCaption, onRemove, onOpen, canOpen, onMeasure }: TileProps) {
+function Tile({ placed, editing, isOver, captionEdit, setCaptionEdit, onSaveCaption, onRemove, onOpen, canOpen, onMeasure }: TileProps) {
+  const { photo, w, h } = placed;
   const { attributes, listeners, setNodeRef: setDragRef, isDragging } = useDraggable({ id: photo.id });
   const { setNodeRef: setDropRef } = useDroppable({ id: photo.id });
   const setRef = (el: HTMLDivElement | null) => {
     setDragRef(el);
     setDropRef(el);
   };
+  const isNote = photo.kind === 'note';
   const isCaptionEditing = captionEdit?.id === photo.id;
   const stopDnd = { onPointerDown: (e: React.PointerEvent) => e.stopPropagation(), onTouchStart: (e: React.TouchEvent) => e.stopPropagation() };
+  const k = hash(photo.id);
+  const startEdit = () => setCaptionEdit({ id: photo.id, value: photo.caption ?? '' });
 
   return (
     <div
@@ -131,102 +227,106 @@ function Tile({ photo, ratio, editing, isOver, captionEdit, setCaptionEdit, onSa
       {...attributes}
       {...listeners}
       onClick={() => {
-        if (!editing && !isDragging && canOpen()) onOpen(photo);
+        if (!editing && !isDragging && !isNote && canOpen()) onOpen(photo);
       }}
-      className={`group/tile relative rounded-2xl overflow-hidden select-none ${editing ? 'cursor-grab' : 'cursor-zoom-in'} active:cursor-grabbing`}
+      className={`group/tile relative flex-none overflow-hidden select-none ${editing ? 'cursor-grab' : isNote ? 'cursor-default' : 'cursor-zoom-in'} active:cursor-grabbing`}
       style={{
-        background: 'var(--surface-2)',
-        border: `1px solid ${isOver ? 'var(--accent)' : 'var(--border-subtle)'}`,
-        boxShadow: isOver ? '0 0 0 3px var(--accent-dim)' : undefined,
+        width: w,
+        height: h,
+        borderRadius: 3,
+        background: isNote ? PAPER[k % PAPER.length] : 'var(--surface-2)',
+        outline: isOver ? '3px solid var(--accent)' : '1px solid rgba(255,255,255,0.04)',
+        outlineOffset: isOver ? -3 : -1,
         opacity: isDragging ? 0.25 : 1,
-        transition: 'box-shadow 120ms, border-color 120ms, opacity 120ms',
+        transition: 'opacity 120ms, width 220ms ease, height 220ms ease',
         touchAction: 'manipulation',
       }}
     >
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={photo.src}
-        alt={photo.caption ?? ''}
-        loading="lazy"
-        draggable={false}
-        onLoad={(e) => {
-          const img = e.currentTarget;
-          if (img.naturalWidth && img.naturalHeight) onMeasure(photo, img.naturalWidth, img.naturalHeight);
-        }}
-        className="block w-full h-auto transition-transform duration-700 ease-out group-hover/tile:scale-[1.03]"
-        style={{ aspectRatio: `${1 / ratio}` }}
-      />
-
-      {/* Caption gradient (view mode) */}
-      {photo.caption && !editing && (
-        <div
-          className="absolute inset-x-0 bottom-0 px-3 pb-2.5 pt-10 pointer-events-none"
-          style={{ background: 'linear-gradient(to top, rgba(5,7,9,0.85), rgba(5,7,9,0))' }}
-        >
-          <p className="text-[12px] sm:text-[13px] font-medium leading-snug line-clamp-2" style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>
+      {isNote ? (
+        <div className="absolute inset-0 flex items-center justify-center text-center" style={{ padding: `${h * 0.1}px ${w * 0.08}px` }}>
+          <p
+            style={{
+              color: '#17191c',
+              fontFamily: k % 2 ? 'Georgia, "Times New Roman", serif' : 'var(--font-sans), system-ui, sans-serif',
+              fontWeight: k % 2 ? 600 : 800,
+              textTransform: k % 2 ? 'none' : 'uppercase',
+              letterSpacing: k % 2 ? '0' : '0.02em',
+              fontSize: Math.max(11, Math.min(30, h * 0.13 - Math.max(0, (photo.caption?.length ?? 0) - 24) * 0.25)),
+              lineHeight: 1.2,
+            }}
+          >
             {photo.caption}
           </p>
         </div>
+      ) : (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img
+          src={photo.src}
+          alt={photo.caption ?? ''}
+          loading="lazy"
+          draggable={false}
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            if (img.naturalWidth && img.naturalHeight) onMeasure(photo, img.naturalWidth, img.naturalHeight);
+          }}
+          className="block w-full h-full transition-transform duration-700 ease-out group-hover/tile:scale-[1.03]"
+          style={{ objectFit: 'fill' }}
+        />
       )}
-      {!editing && (
-        <div className="absolute top-2 right-2 p-1.5 rounded-lg opacity-0 group-hover/tile:opacity-100 transition-opacity" style={{ background: 'rgba(5,7,9,0.55)', color: '#fff' }}>
-          <Maximize2 className="w-3.5 h-3.5" />
-        </div>
+
+      {/* Caption sticker (photos); in edit mode it's the caption editor trigger */}
+      {!isNote && !isCaptionEditing && (photo.caption || editing) && (
+        <Sticker id={photo.id} text={photo.caption ?? 'Add caption'} tileW={w} tileH={h} interactive={editing} onClick={editing ? startEdit : undefined} />
       )}
 
       {/* Edit-mode controls — pointer events stopped so they never start a drag */}
       {editing && (
-        <div className="absolute inset-0 flex flex-col justify-between p-2 pointer-events-none">
-          <div className="flex items-start justify-between gap-1">
-            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium" style={{ background: 'rgba(5,7,9,0.7)', color: 'rgba(255,255,255,0.8)', border: '1px solid rgba(255,255,255,0.15)' }}>
-              <Move className="w-3 h-3" /> Drag
-            </span>
+        <div className="absolute inset-0 pointer-events-none">
+          <button
+            {...stopDnd}
+            onClick={(e) => {
+              e.stopPropagation();
+              onRemove(photo);
+            }}
+            className="pointer-events-auto absolute p-1 rounded-md"
+            style={{ top: 6, left: 6, background: 'rgba(5,7,9,0.7)', color: 'var(--negative)' }}
+            title="Remove"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+          {isNote && !isCaptionEditing && (
             <button
               {...stopDnd}
               onClick={(e) => {
                 e.stopPropagation();
-                onRemove(photo);
+                startEdit();
               }}
-              className="pointer-events-auto p-1.5 rounded-md"
-              style={{ background: 'rgba(5,7,9,0.7)', color: 'var(--negative)' }}
-              title="Remove"
+              className="pointer-events-auto absolute p-1 rounded-md"
+              style={{ top: 6, right: 6, background: 'rgba(5,7,9,0.7)', color: '#fff' }}
+              title="Edit note"
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <Pencil className="w-3.5 h-3.5" />
             </button>
-          </div>
-          {isCaptionEditing ? (
-            <div className="pointer-events-auto flex items-center gap-1" {...stopDnd} onClick={(e) => e.stopPropagation()}>
+          )}
+          {isCaptionEditing && (
+            <div className="pointer-events-auto absolute inset-x-2 bottom-2 flex items-center gap-1" {...stopDnd} onClick={(e) => e.stopPropagation()}>
               <input
                 autoFocus
                 value={captionEdit.value}
                 maxLength={VISION_CAPTION_MAX}
                 onChange={(e) => setCaptionEdit({ id: photo.id, value: e.target.value })}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') onSaveCaption(photo.id, captionEdit.value.trim());
+                  if (e.key === 'Enter') onSaveCaption(photo, captionEdit.value.trim());
                   if (e.key === 'Escape') setCaptionEdit(null);
                 }}
-                placeholder="Caption"
+                placeholder={isNote ? 'Note text' : 'Caption'}
                 className="flex-1 min-w-0 px-2 py-1.5 rounded-md text-xs focus:outline-none"
-                style={{ background: 'rgba(5,7,9,0.85)', color: '#fff', border: '1px solid rgba(255,255,255,0.2)' }}
+                style={{ background: 'rgba(5,7,9,0.88)', color: '#fff', border: '1px solid rgba(255,255,255,0.25)' }}
               />
-              <button onClick={() => onSaveCaption(photo.id, captionEdit.value.trim())} className="p-1.5 rounded-md" style={{ background: 'var(--accent)', color: '#fff' }}>
+              <button onClick={() => onSaveCaption(photo, captionEdit.value.trim())} className="p-1.5 rounded-md" style={{ background: 'var(--accent)', color: '#fff' }}>
                 <Check className="w-3.5 h-3.5" />
               </button>
             </div>
-          ) : (
-            <button
-              {...stopDnd}
-              onClick={(e) => {
-                e.stopPropagation();
-                setCaptionEdit({ id: photo.id, value: photo.caption ?? '' });
-              }}
-              className="pointer-events-auto flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-left"
-              style={{ background: 'rgba(5,7,9,0.78)', border: '1px solid rgba(255,255,255,0.1)', color: photo.caption ? '#fff' : 'rgba(255,255,255,0.45)' }}
-              title="Edit caption"
-            >
-              <span className="flex-1 min-w-0 truncate text-[11px]">{photo.caption ?? 'Add caption'}</span>
-              <Pencil className="w-3 h-3 flex-shrink-0" />
-            </button>
           )}
         </div>
       )}
@@ -246,8 +346,8 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
   const [uploading, setUploading] = useState<{ done: number; total: number } | null>(null);
-  const [linkOpen, setLinkOpen] = useState(false);
-  const [linkUrl, setLinkUrl] = useState('');
+  const [composer, setComposer] = useState<'link' | 'note' | null>(null);
+  const [composerText, setComposerText] = useState('');
   const [captionEdit, setCaptionEdit] = useState<{ id: string; value: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<VisionPhoto | null>(null);
   const [lightbox, setLightbox] = useState<number | null>(null);
@@ -258,9 +358,13 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
   const dragEndedAt = useRef(0);
   const { ref: gridRef, width } = useContainerWidth();
 
-  const cols = width > 0 ? Math.max(2, Math.min(COL_MAX_COUNT, Math.floor((width + GAP) / (COL_MIN + GAP)))) : 2;
-  const colWidth = width > 0 ? (width - GAP * (cols - 1)) / cols : 0;
-  const columns = useMemo(() => layoutColumns(photos, cols, dims), [photos, cols, dims]);
+  const rows = useMemo(() => layoutRows(photos, width, dims), [photos, width, dims]);
+  const placedById = useMemo(() => {
+    const m = new Map<string, Placed>();
+    rows.forEach((r) => r.forEach((t) => m.set(t.photo.id, t)));
+    return m;
+  }, [rows]);
+  const gallery = photos.filter((p) => p.kind !== 'note'); // lightbox walks photos only
 
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
@@ -308,22 +412,23 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
     if (added) showToast(`${added} photo${added !== 1 ? 's' : ''} added`);
   };
 
-  const addLink = async () => {
-    const url = linkUrl.trim();
-    if (!url) return;
+  const submitComposer = async () => {
+    const text = composerText.trim();
+    if (!text || !composer) return;
+    const body = composer === 'link' ? { url: text } : { note: text };
     try {
-      const res = await fetch('/api/vision-board', { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ url }) });
+      const res = await fetch('/api/vision-board', { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify(body) });
       const data = await res.json();
       if (res.ok && data.success) {
         setPhotos(data.data.photos);
-        setLinkUrl('');
-        setLinkOpen(false);
-        showToast('Photo added');
+        setComposerText('');
+        setComposer(null);
+        showToast(composer === 'link' ? 'Photo added' : 'Note added');
       } else {
-        showToast(data.error ?? 'Couldn’t add link', 'error');
+        showToast(data.error ?? 'Couldn’t add that', 'error');
       }
     } catch {
-      showToast('Couldn’t add link', 'error');
+      showToast('Couldn’t add that', 'error');
     }
   };
 
@@ -338,7 +443,7 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
       if (res.ok && data.success) setPhotos(data.data.photos);
       else if (!silent) {
         setPhotos(snapshot);
-        showToast('Failed to save', 'error');
+        showToast(data.error ?? 'Failed to save', 'error');
       }
     } catch {
       if (!silent) {
@@ -348,8 +453,12 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
     }
   };
 
-  const saveCaption = (id: string, caption: string) => {
-    patchPhoto(id, { caption });
+  const saveCaption = (photo: VisionPhoto, caption: string) => {
+    if (photo.kind === 'note' && !caption) {
+      showToast('A note needs some text', 'error');
+      return;
+    }
+    patchPhoto(photo.id, { caption });
     setCaptionEdit(null);
   };
 
@@ -383,13 +492,13 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
       const res = await fetch(`/api/vision-board?id=${encodeURIComponent(photo.id)}`, { method: 'DELETE' });
       if (!res.ok) {
         setPhotos(snapshot);
-        showToast('Failed to remove photo', 'error');
+        showToast('Failed to remove', 'error');
       } else {
-        showToast('Photo removed');
+        showToast(photo.kind === 'note' ? 'Note removed' : 'Photo removed');
       }
     } catch {
       setPhotos(snapshot);
-      showToast('Failed to remove photo', 'error');
+      showToast('Failed to remove', 'error');
     }
   };
 
@@ -412,19 +521,20 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
     setPhotos(next);
     persistOrder(next, snapshot);
   };
-  const activePhoto = activeId ? photos.find((p) => p.id === activeId) ?? null : null;
+  const activePlaced = activeId ? placedById.get(activeId) ?? null : null;
 
   // ── Lightbox keyboard ──────────────────────────────────────────────────────
   useEffect(() => {
     if (lightbox === null) return;
+    const n = gallery.length;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setLightbox(null);
-      if (e.key === 'ArrowRight') setLightbox((i) => (i === null ? i : (i + 1) % photos.length));
-      if (e.key === 'ArrowLeft') setLightbox((i) => (i === null ? i : (i - 1 + photos.length) % photos.length));
+      if (e.key === 'ArrowRight') setLightbox((i) => (i === null ? i : (i + 1) % n));
+      if (e.key === 'ArrowLeft') setLightbox((i) => (i === null ? i : (i - 1 + n) % n));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [lightbox, photos.length]);
+  }, [lightbox, gallery.length]);
 
   // ── Render ─────────────────────────────────────────────────────────────────
   if (loading) {
@@ -436,23 +546,7 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
   }
 
   const toolbarBtn = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors';
-  const addTile = (
-    <button
-      key="__add"
-      onClick={() => fileInput.current?.click()}
-      className="w-full rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-colors"
-      style={{ aspectRatio: '1 / 1', border: '1px dashed var(--border-strong)', color: 'var(--text-tertiary)', background: 'var(--surface-1)' }}
-    >
-      <Plus className="w-5 h-5" />
-      <span className="text-[11px]">Add photos</span>
-    </button>
-  );
-  // Put the add tile in the shortest column so it never dangles far below.
-  let shortestCol = 0;
-  if (editing && photos.length > 0) {
-    const heights = columns.map((col) => col.reduce((h, p) => h + aspect(p, dims) + 0.06, 0));
-    shortestCol = heights.indexOf(Math.min(...heights));
-  }
+  const ghostBtn = { background: 'var(--surface-2)', color: 'var(--text-secondary)', border: '1px solid var(--border-default)' };
 
   return (
     <div>
@@ -466,7 +560,7 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
             See it daily. Build it daily.{' '}
             {photos.length > 0 && (
               <span style={{ color: 'var(--text-tertiary)' }}>
-                · {photos.length} photo{photos.length !== 1 ? 's' : ''} · drag to rearrange
+                · {photos.length} tile{photos.length !== 1 ? 's' : ''} · drag to rearrange
               </span>
             )}
           </p>
@@ -484,26 +578,35 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
                 {uploading ? `Uploading ${uploading.done}/${uploading.total}` : 'Add photos'}
               </button>
               <button
-                onClick={() => setLinkOpen((o) => !o)}
+                onClick={() => {
+                  setComposer((c) => (c === 'link' ? null : 'link'));
+                  setComposerText('');
+                }}
                 className={toolbarBtn}
-                style={{ background: 'var(--surface-2)', color: 'var(--text-secondary)', border: '1px solid var(--border-default)' }}
+                style={composer === 'link' ? { ...ghostBtn, color: 'var(--text-primary)', borderColor: 'var(--border-strong)' } : ghostBtn}
               >
                 <Link2 className="w-3.5 h-3.5" /> Add link
+              </button>
+              <button
+                onClick={() => {
+                  setComposer((c) => (c === 'note' ? null : 'note'));
+                  setComposerText('');
+                }}
+                className={toolbarBtn}
+                style={composer === 'note' ? { ...ghostBtn, color: 'var(--text-primary)', borderColor: 'var(--border-strong)' } : ghostBtn}
+              >
+                <StickyNote className="w-3.5 h-3.5" /> Add note
               </button>
             </>
           )}
           <button
             onClick={() => {
               setEditing((e) => !e);
-              setLinkOpen(false);
+              setComposer(null);
               setCaptionEdit(null);
             }}
             className={toolbarBtn}
-            style={
-              editing
-                ? { background: 'var(--positive-dim)', color: 'var(--positive)', border: '1px solid var(--positive)' }
-                : { background: 'var(--surface-2)', color: 'var(--text-secondary)', border: '1px solid var(--border-default)' }
-            }
+            style={editing ? { background: 'var(--positive-dim)', color: 'var(--positive)', border: '1px solid var(--positive)' } : ghostBtn}
           >
             {editing ? <Check className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
             {editing ? 'Done' : 'Edit board'}
@@ -522,27 +625,28 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
         </div>
       </div>
 
-      {editing && linkOpen && (
+      {editing && composer && (
         <div className="flex items-center gap-2 mb-4">
           <input
             autoFocus
-            value={linkUrl}
-            onChange={(e) => setLinkUrl(e.target.value)}
+            value={composerText}
+            maxLength={composer === 'note' ? VISION_CAPTION_MAX : 2000}
+            onChange={(e) => setComposerText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') addLink();
-              if (e.key === 'Escape') setLinkOpen(false);
+              if (e.key === 'Enter') submitComposer();
+              if (e.key === 'Escape') setComposer(null);
             }}
-            placeholder="https://… image link"
+            placeholder={composer === 'link' ? 'https://… image link' : 'Note text, e.g. “Consistency over perfection.”'}
             className="flex-1 px-3 py-2 rounded-lg text-sm focus:outline-none placeholder:text-[var(--text-tertiary)]"
             style={{ background: 'var(--surface-2)', border: '1px solid var(--border-default)', color: 'var(--text-primary)' }}
           />
-          <button onClick={addLink} className={toolbarBtn} style={{ background: 'var(--accent)', color: '#fff' }}>
+          <button onClick={submitComposer} className={toolbarBtn} style={{ background: 'var(--accent)', color: '#fff' }}>
             <Plus className="w-3.5 h-3.5" /> Add
           </button>
         </div>
       )}
 
-      {/* Masonry */}
+      {/* Collage */}
       <div ref={gridRef}>
         {photos.length === 0 ? (
           <button
@@ -568,44 +672,53 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
             }}
             onDragEnd={onDragEnd}
           >
-            <div className="flex items-start" style={{ gap: GAP }}>
-              {columns.map((col, ci) => (
-                <div key={ci} className="flex-1 min-w-0 flex flex-col" style={{ gap: GAP }}>
-                  {col.map((photo) => (
-                    <Tile
-                      key={photo.id}
-                      photo={photo}
-                      ratio={aspect(photo, dims)}
-                      editing={editing}
-                      isOver={overId === photo.id && activeId !== photo.id}
-                      captionEdit={captionEdit}
-                      setCaptionEdit={setCaptionEdit}
-                      onSaveCaption={saveCaption}
-                      onRemove={setDeleteTarget}
-                      onOpen={(p) => setLightbox(photos.findIndex((x) => x.id === p.id))}
-                      canOpen={() => Date.now() - dragEndedAt.current > 250}
-                      onMeasure={onMeasure}
-                    />
-                  ))}
-                  {editing && ci === shortestCol && addTile}
-                </div>
-              ))}
+            <div className="overflow-hidden" style={{ borderRadius: 14, background: 'var(--surface-2)', padding: GAP }}>
+              <div className="flex flex-col" style={{ gap: GAP }}>
+                {rows.map((row, ri) => (
+                  <div key={ri} className="flex" style={{ gap: GAP }}>
+                    {row.map((t) => (
+                      <Tile
+                        key={t.photo.id}
+                        placed={t}
+                        editing={editing}
+                        isOver={overId === t.photo.id && activeId !== t.photo.id}
+                        captionEdit={captionEdit}
+                        setCaptionEdit={setCaptionEdit}
+                        onSaveCaption={saveCaption}
+                        onRemove={setDeleteTarget}
+                        onOpen={(p) => setLightbox(gallery.findIndex((x) => x.id === p.id))}
+                        canOpen={() => Date.now() - dragEndedAt.current > 250}
+                        onMeasure={onMeasure}
+                      />
+                    ))}
+                  </div>
+                ))}
+              </div>
             </div>
             {typeof document !== 'undefined' &&
               createPortal(
                 <DragOverlay dropAnimation={null} zIndex={95}>
-                  {activePhoto && (
+                  {activePlaced && (
                     <div
-                      className="rounded-2xl overflow-hidden"
+                      className="overflow-hidden flex items-center justify-center text-center"
                       style={{
-                        width: colWidth || 240,
+                        width: activePlaced.w,
+                        height: activePlaced.h,
+                        borderRadius: 3,
+                        background: activePlaced.photo.kind === 'note' ? PAPER[hash(activePlaced.photo.id) % PAPER.length] : undefined,
                         transform: 'rotate(1.5deg) scale(1.03)',
-                        boxShadow: '0 24px 60px rgba(0,0,0,0.55), 0 0 0 1px var(--accent)',
+                        boxShadow: '0 24px 60px rgba(0,0,0,0.55), 0 0 0 2px var(--accent)',
                         cursor: 'grabbing',
                       }}
                     >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={activePhoto.src} alt="" draggable={false} className="block w-full h-auto" style={{ aspectRatio: `${1 / aspect(activePhoto, dims)}` }} />
+                      {activePlaced.photo.kind === 'note' ? (
+                        <p className="px-3" style={{ color: '#17191c', fontWeight: 700, fontSize: Math.max(11, Math.min(26, activePlaced.h * 0.12)) }}>
+                          {activePlaced.photo.caption}
+                        </p>
+                      ) : (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img src={activePlaced.photo.src} alt="" draggable={false} className="block w-full h-full" style={{ objectFit: 'fill' }} />
+                      )}
                     </div>
                   )}
                 </DragOverlay>,
@@ -617,21 +730,21 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
 
       {/* Lightbox */}
       {lightbox !== null &&
-        photos[lightbox] &&
+        gallery[lightbox] &&
         createPortal(
           <div className="fixed inset-0 z-[90] flex items-center justify-center animate-backdrop-in" onClick={() => setLightbox(null)}>
             <div className="absolute inset-0" style={{ background: 'rgba(0,0,0,0.88)', backdropFilter: 'blur(6px)', WebkitBackdropFilter: 'blur(6px)' }} />
             <button className="absolute top-4 right-4 p-2 rounded-lg" style={{ color: '#fff', background: 'rgba(255,255,255,0.08)' }} onClick={() => setLightbox(null)}>
               <X className="w-5 h-5" />
             </button>
-            {photos.length > 1 && (
+            {gallery.length > 1 && (
               <>
                 <button
                   className="absolute left-3 sm:left-6 p-2 rounded-full"
                   style={{ color: '#fff', background: 'rgba(255,255,255,0.08)' }}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setLightbox((lightbox - 1 + photos.length) % photos.length);
+                    setLightbox((lightbox - 1 + gallery.length) % gallery.length);
                   }}
                 >
                   <ChevronLeft className="w-5 h-5" />
@@ -641,7 +754,7 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
                   style={{ color: '#fff', background: 'rgba(255,255,255,0.08)' }}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setLightbox((lightbox + 1) % photos.length);
+                    setLightbox((lightbox + 1) % gallery.length);
                   }}
                 >
                   <ChevronRight className="w-5 h-5" />
@@ -650,14 +763,14 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
             )}
             <figure className="relative max-w-[92vw] max-h-[88vh] flex flex-col items-center animate-zoom-in" onClick={(e) => e.stopPropagation()}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={photos[lightbox].src} alt={photos[lightbox].caption ?? ''} className="max-w-[92vw] max-h-[80vh] object-contain rounded-xl" style={{ boxShadow: '0 30px 80px rgba(0,0,0,0.6)' }} />
-              {photos[lightbox].caption && (
+              <img src={gallery[lightbox].src} alt={gallery[lightbox].caption ?? ''} className="max-w-[92vw] max-h-[80vh] object-contain rounded-xl" style={{ boxShadow: '0 30px 80px rgba(0,0,0,0.6)' }} />
+              {gallery[lightbox].caption && (
                 <figcaption className="mt-3 text-sm text-center" style={{ color: 'rgba(255,255,255,0.85)' }}>
-                  {photos[lightbox].caption}
+                  {gallery[lightbox].caption}
                 </figcaption>
               )}
               <p className="mt-1 text-[11px]" style={{ color: 'rgba(255,255,255,0.4)' }}>
-                {lightbox + 1} / {photos.length}
+                {lightbox + 1} / {gallery.length}
               </p>
             </figure>
           </div>,
@@ -666,7 +779,7 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
 
       {deleteTarget && (
         <ConfirmDialog
-          title="Remove photo?"
+          title={deleteTarget.kind === 'note' ? 'Remove note?' : 'Remove photo?'}
           message={deleteTarget.caption ? `“${deleteTarget.caption}” will be removed from your board.` : 'This photo will be removed from your board.'}
           onConfirm={() => remove(deleteTarget)}
           onCancel={() => setDeleteTarget(null)}
