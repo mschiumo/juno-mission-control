@@ -11,6 +11,8 @@ import {
   VISION_PHOTO_CAP,
   VISION_UPLOAD_MAX_CHARS,
   cleanDim,
+  NOTE_W,
+  NOTE_H,
   visionBoardKey,
   visionImageKey,
 } from '@/lib/goals/vision-board';
@@ -66,7 +68,7 @@ export async function GET() {
   }
 }
 
-// PUT — add a photo: { dataUrl } (upload) or { url } (https link), plus optional caption and w/h.
+// PUT — add a tile: { dataUrl } (upload), { url } (https link) or { note } (text card), plus optional caption and w/h.
 export async function PUT(request: NextRequest) {
   const auth = await requireOwner();
   if (auth.error) return auth.error;
@@ -95,8 +97,12 @@ export async function PUT(request: NextRequest) {
       photo = { id, src: `/api/vision-board/image/${id}`, caption, ...dims, addedAt: getNowInEST(), stored: true };
     } else if (isSafeExternalUrl(body.url)) {
       photo = { id, src: body.url, caption, ...dims, addedAt: getNowInEST() };
+    } else if (typeof body.note === 'string') {
+      const text = cleanCaption(body.note);
+      if (!text) return NextResponse.json({ success: false, error: 'Note text required' }, { status: 400 });
+      photo = { id, kind: 'note', caption: text, w: NOTE_W, h: NOTE_H, addedAt: getNowInEST() };
     } else {
-      return NextResponse.json({ success: false, error: 'Provide an image upload or an https link' }, { status: 400 });
+      return NextResponse.json({ success: false, error: 'Provide an image upload, an https link or a note' }, { status: 400 });
     }
 
     board.photos.push(photo);
@@ -122,6 +128,7 @@ export async function POST(request: NextRequest) {
     if ('caption' in body) {
       const c = cleanCaption(body.caption);
       if (c) photo.caption = c;
+      else if (photo.kind === 'note') return NextResponse.json({ success: false, error: 'A note needs text' }, { status: 400 });
       else delete photo.caption;
     }
     const w = cleanDim(body.w);
