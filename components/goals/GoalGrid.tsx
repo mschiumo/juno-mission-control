@@ -80,6 +80,8 @@ export interface GoalGridProps {
   onAddMilestone: (goal: Goal, text: string) => void;
   onToggleMilestone: (goal: Goal, item: ActionItem) => void;
   onDeleteMilestone: (goal: Goal, itemId: string) => void;
+  /** Make a yearly goal's step this week's goal (linked both ways). */
+  onPromoteMilestone: (goal: Goal, item: ActionItem) => void;
   onOpenAgent: (goal: Goal) => void;
   onAnswerHelp: (goal: Goal, text: string) => void;
 }
@@ -176,6 +178,7 @@ function GoalTile({
   onToggleExpand,
   onAdd,
   onRevealGoal,
+  onPromoteMilestone,
   onEdit,
   onAdvance,
   onRevert,
@@ -365,6 +368,7 @@ function GoalTile({
                     {items.map((item) => {
                       const done = item.status === 'completed';
                       const prog = item.status === 'in-progress';
+                      const weekGoal = goal.category === 'yearly' ? children.find((c) => c.milestoneId === item.id) : undefined;
                       return (
                         <li
                           key={item.id}
@@ -389,6 +393,27 @@ function GoalTile({
                           >
                             {item.text}
                           </span>
+                          {weekGoal ? (
+                            <button
+                              onClick={() => onRevealGoal(weekGoal)}
+                              className="flex-shrink-0 inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full"
+                              style={{ background: 'var(--info-dim)', color: 'var(--info)' }}
+                              title="Open this week's goal"
+                              data-milestone-link={item.id}
+                            >
+                              <Repeat className="w-3 h-3" /> This week
+                            </button>
+                          ) : goal.category === 'yearly' && !done ? (
+                            <button
+                              onClick={() => onPromoteMilestone(goal, item)}
+                              className="flex-shrink-0 inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full opacity-60 group-hover/step:opacity-100 hover:!opacity-100 transition-opacity"
+                              style={{ color: 'var(--accent-light)', border: '1px dashed var(--border-default)' }}
+                              title="Make this step this week's goal"
+                              data-milestone-promote={item.id}
+                            >
+                              <Repeat className="w-3 h-3" /> This week
+                            </button>
+                          ) : null}
                           <button
                             onClick={() => onDeleteMilestone(goal, item.id)}
                             className="flex-shrink-0 opacity-0 group-hover/step:opacity-100 transition-opacity"
@@ -459,6 +484,10 @@ function GoalTile({
                     <Link2 className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--info)' }} />
                     <span className="truncate">
                       Feeds <span className="font-medium">{parent.title}</span>
+                      {goal.milestoneId && (() => {
+                        const step = parent.actionItems?.find((i) => i.id === goal.milestoneId);
+                        return step ? <span style={{ color: 'var(--text-tertiary)' }}> · step “{step.text}”</span> : null;
+                      })()}
                     </span>
                   </span>
                   <ArrowUpRight className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--info)' }} />

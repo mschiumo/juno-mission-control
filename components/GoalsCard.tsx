@@ -334,6 +334,22 @@ export default function GoalsCard() {
   };
   const deleteMilestone = (goal: Goal, id: string) =>
     persistActionItems(goal, (goal.actionItems ?? []).filter((i) => i.id !== id));
+  /** Turn a yearly goal's step into this week's goal, linked to both. */
+  const promoteMilestone = async (goal: Goal, item: ActionItem) => {
+    try {
+      const res = await fetch('/api/goals', {
+        method: 'PUT',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ title: item.text, category: 'weekly', phase: 'in-progress', recurrence: 'none', parentId: goal.id, milestoneId: item.id }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) throw new Error(data?.error || 'Failed to add weekly goal');
+      setGoals(data.data);
+      showToast('Added to this week');
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Failed to add weekly goal', 'error');
+    }
+  };
 
   // ── Claude agent handoff ─────────────────────────────────────────────────────
   const agentGoal = agentGoalId ? allGoals(goals).find((g) => g.id === agentGoalId) ?? null : null;
@@ -497,6 +513,7 @@ export default function GoalsCard() {
             onAddMilestone={addMilestone}
             onToggleMilestone={toggleMilestone}
             onDeleteMilestone={deleteMilestone}
+            onPromoteMilestone={promoteMilestone}
             onOpenAgent={(g) => setAgentGoalId(g.id)}
             onAnswerHelp={answerHelp}
           />

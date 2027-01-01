@@ -81,6 +81,9 @@ export interface Goal {
   recurrence?: Recurrence; // absent === 'none'
   /** Weekly goals only: the yearly goal this week's work feeds. */
   parentId?: string;
+  /** Weekly goals only: the parent's milestone (action item id) this goal was made from.
+   *  Completion syncs both ways: goal achieved <-> milestone completed. */
+  milestoneId?: string;
   completedAt?: string; // EST ISO, set when phase -> 'achieved'
 
   // write/cron-managed bookkeeping (not user-edited directly)
