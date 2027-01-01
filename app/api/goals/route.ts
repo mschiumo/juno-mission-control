@@ -38,31 +38,50 @@ const DEFAULT_GOALS: GoalsData = {
     { id: 'w3', title: 'Trade daily with discipline', phase: 'in-progress', category: 'weekly', source: 'mj' },
     { id: 'w4', title: 'Publish 1 blog post', phase: 'not-started', category: 'weekly', source: 'mj' },
   ],
-  daily: [
-    { id: 'd1', title: 'Make bed', phase: 'achieved', category: 'daily', source: 'mj' },
-    { id: 'd2', title: 'Take morning meds', phase: 'in-progress', category: 'daily', source: 'mj' },
-    { id: 'd3', title: 'Read market brief', phase: 'not-started', category: 'daily', source: 'mj' },
-    { id: 'd4', title: 'Exercise/Lift', phase: 'not-started', category: 'daily', source: 'mj' },
-  ],
+  daily: [], // retired category — day-sized items are Habits
   collaborative: [],
 };
 
 type RedisClient = Awaited<ReturnType<typeof getRedisClient>>;
 
+/** `{ current, target, unit? }` with finite numbers, or null to clear; undefined when absent/invalid. */
+function cleanTarget(v: unknown): Goal['target'] | null | undefined {
+  if (v === null || v === '') return null;
+  if (!v || typeof v !== 'object') return undefined;
+  const t = v as Record<string, unknown>;
+  const current = Number(t.current);
+  const target = Number(t.target);
+  if (!Number.isFinite(current) || !Number.isFinite(target) || target <= 0) return undefined;
+  const unit = typeof t.unit === 'string' && t.unit.trim() ? t.unit.trim().slice(0, 24) : undefined;
+  return { current, target, ...(unit ? { unit } : {}) };
+}
+
+/** Resolve a requested parent link: a yearly goal id, or null to clear. Returns undefined when invalid. */
+function resolveParent(goals: GoalsData, v: unknown): string | null | undefined {
+  if (v === null || v === '') return null;
+  if (typeof v !== 'string') return undefined;
+  return goals.yearly.some((g) => g.id === v) ? v : undefined;
+}
+
 /**
  * Coerce stored JSON into a complete GoalsData and lazily fill bookkeeping.
  * Missing categories backfill to [] (NOT DEFAULT_GOALS — that would resurrect
- * deleted seed goals). Recurring goals without a lastPeriodKey are pinned to the
- * current period so the reset cron's first encounter sees no rollover.
- * Pure read-time normalization — the GET handler never writes this back.
+ * deleted seed goals). Legacy 'daily' goals fold into weekly (the Daily bucket is
+ * retired — day-sized items are Habits). Recurring goals without a lastPeriodKey
+ * are pinned to the current period so the reset cron's first encounter sees no
+ * rollover. Pure read-time normalization — the GET handler never writes this back.
  */
 function normalizeGoals(raw: Partial<GoalsData> | null | undefined): GoalsData {
+  const legacyDaily = (raw?.daily ?? []).map((g) => ({ ...g, category: 'weekly' as Category }));
   const goals: GoalsData = {
     yearly: raw?.yearly ?? [],
-    weekly: raw?.weekly ?? [],
-    daily: raw?.daily ?? [],
+    weekly: [...(raw?.weekly ?? []), ...legacyDaily],
+    daily: [],
     collaborative: raw?.collaborative ?? [],
   };
+  // Drop dangling parent links (parent deleted or never existed).
+  const yearlyIds = new Set(goals.yearly.map((g) => g.id));
+  for (const g of goals.weekly) if (g.parentId && !yearlyIds.has(g.parentId)) delete g.parentId;
   for (const cat of CATEGORIES) {
     for (const g of goals[cat]) {
       if (g.recurrence && g.recurrence !== 'none' && !g.lastPeriodKey) {
@@ -101,7 +120,7 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { goalId, newPhase, category, notes, aiAssisted, actionItems, title, dueDate, priority, target, recurrence, assignee, agentStatus, helpAnswer } = body;
+    const { goalId, newPhase, category, notes, aiAssisted, actionItems, title, dueDate, priority, target, recurrence, assignee, agentStatus, helpAnswer, parentId } = body;
 
     if (!goalId || !category) {
       return NextResponse.json({ success: false, error: 'Missing required fields' }, { status: 400 });
@@ -127,7 +146,18 @@ export async function POST(request: NextRequest) {
     if (title !== undefined) goal.title = title;
     if (dueDate !== undefined) goal.dueDate = dueDate || undefined;
     if (priority !== undefined) goal.priority = priority || undefined;
-    if (target !== undefined) goal.target = target || undefined;
+    if (target !== undefined) {
+      const t = cleanTarget(target);
+      if (t === undefined) return NextResponse.json({ success: false, error: 'target needs numeric current and target > 0' }, { status: 400 });
+      goal.target = t ?? undefined;
+    }
+    if (parentId !== undefined) {
+      if (cat !== 'weekly') return NextResponse.json({ success: false, error: 'Only weekly goals link to a yearly goal' }, { status: 400 });
+      const pid = resolveParent(goals, parentId);
+      if (pid === undefined) return NextResponse.json({ success: false, error: 'parentId must be a yearly goal' }, { status: 400 });
+      if (pid) goal.parentId = pid;
+      else delete goal.parentId;
+    }
 
     if (recurrence !== undefined) {
       const prev: Recurrence = goal.recurrence ?? 'none';
@@ -192,7 +222,7 @@ export async function PUT(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { title, category, notes, phase, aiAssisted, actionItems, source, dueDate, priority, target, recurrence } = body;
+    const { title, category, notes, phase, aiAssisted, actionItems, source, dueDate, priority, target, recurrence, parentId } = body;
 
     if (!title || !category) {
       return NextResponse.json({ success: false, error: 'Missing required fields' }, { status: 400 });
@@ -210,6 +240,17 @@ export async function PUT(request: NextRequest) {
 
     const recur: Recurrence = recurrence && recurrence !== 'none' ? recurrence : 'none';
     const nowEST = getNowInEST();
+    const cleanedTarget = target === undefined ? undefined : cleanTarget(target);
+    if (cleanedTarget === undefined && target !== undefined) {
+      return NextResponse.json({ success: false, error: 'target needs numeric current and target > 0' }, { status: 400 });
+    }
+    let parent: string | undefined;
+    if (parentId !== undefined && parentId !== null && parentId !== '') {
+      if (finalCategory !== 'weekly') return NextResponse.json({ success: false, error: 'Only weekly goals link to a yearly goal' }, { status: 400 });
+      const pid = resolveParent(goals, parentId);
+      if (!pid) return NextResponse.json({ success: false, error: 'parentId must be a yearly goal' }, { status: 400 });
+      parent = pid;
+    }
 
     const newGoal: Goal = {
       id: randomUUID(),
@@ -222,8 +263,9 @@ export async function PUT(request: NextRequest) {
       source: goalSource,
       dueDate: dueDate || undefined,
       priority: priority || undefined,
-      target: target || undefined,
+      target: cleanedTarget ?? undefined,
       recurrence: recur === 'none' ? undefined : recur,
+      parentId: parent,
       createdAt: nowEST,
     };
     if (recur !== 'none') {
@@ -273,6 +315,8 @@ export async function DELETE(request: NextRequest) {
     const goals = await readGoals(redis, userId);
 
     goals[category as Category] = goals[category as Category].filter((g) => g.id !== goalId);
+    // A deleted yearly goal releases its weekly goals (they stay, just unlinked).
+    if (category === 'yearly') for (const g of goals.weekly) if (g.parentId === goalId) delete g.parentId;
     await redis.set(goalsKey(userId), JSON.stringify(goals));
 
     // Drop any recurrence history for the deleted goal so it can't be orphaned.
@@ -339,6 +383,7 @@ export async function PATCH(request: NextRequest) {
     }
     const [goal] = goals[from].splice(goalIndex, 1);
     goal.category = to;
+    if (to !== 'weekly') delete goal.parentId;
     goals[to].push(goal);
     await redis.set(goalsKey(userId), JSON.stringify(goals));
     return NextResponse.json({ success: true, data: goals, timestamp: getNowInEST() });

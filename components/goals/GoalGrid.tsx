@@ -26,6 +26,8 @@ import {
   Eye,
   EyeOff,
   Target,
+  Link2,
+  ArrowUpRight,
 } from 'lucide-react';
 import type { ActionItem, Category, Goal, GoalsData } from '@/lib/goals/types';
 import {
@@ -45,6 +47,8 @@ import {
   matchesSearch,
   sortGoals,
   timeAgo,
+  childrenOf,
+  parentOf,
 } from './shared';
 
 export type GoalFilter = Category | 'all';
@@ -59,7 +63,9 @@ export interface GoalGridProps {
   onHideDoneChange: (v: boolean) => void;
   expandedId: string | null;
   onToggleExpand: (id: string) => void;
-  onAdd: (category?: Category) => void;
+  onAdd: (category?: Category, parentId?: string) => void;
+  /** Jump to another goal's card, switching filter if needed. */
+  onRevealGoal: (goal: Goal) => void;
   onEdit: (goal: Goal) => void;
   onAdvance: (goal: Goal) => void;
   onRevert: (goal: Goal) => void;
@@ -111,15 +117,55 @@ function fmtDate(iso?: string): string {
 
 // ── Card ──────────────────────────────────────────────────────────────────────
 
-interface CardProps extends Omit<GoalGridProps, 'goals' | 'filter' | 'onFilterChange' | 'searchQuery' | 'onSearchChange' | 'hideDone' | 'onHideDoneChange' | 'expandedId' | 'onAdd'> {
+interface CardProps extends Omit<GoalGridProps, 'filter' | 'onFilterChange' | 'searchQuery' | 'onSearchChange' | 'hideDone' | 'onHideDoneChange' | 'expandedId'> {
   goal: Goal;
   expanded: boolean;
 }
 
+/** One linked weekly goal as shown inside its yearly parent's "This week" block. */
+function WeeklyRow({ child, onReveal }: { child: Goal; onReveal: () => void }) {
+  const done = child.phase === 'achieved';
+  const streak = child.streak?.current ?? 0;
+  const tp = targetProgress(child);
+  const mp = milestoneProgress(child);
+  const pct = tp ? tp.pct : mp ? Math.round((mp.done / mp.total) * 100) : done ? 100 : null;
+  return (
+    <li>
+      <button
+        onClick={onReveal}
+        className="group/wk w-full text-left px-2.5 py-2 rounded-lg flex items-center gap-2.5 transition-colors"
+        style={{ background: 'var(--surface-2)', border: '1px solid var(--border-subtle)' }}
+        title="Open this weekly goal"
+      >
+        <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: phaseAccent[child.phase] }} />
+        <span className="flex-1 min-w-0 text-sm truncate" style={{ color: done ? 'var(--text-tertiary)' : 'var(--text-primary)', textDecoration: done ? 'line-through' : 'none' }}>
+          {child.title}
+        </span>
+        {tp && (
+          <span className="text-[11px] tabular-nums flex-shrink-0" style={{ color: 'var(--text-secondary)' }}>
+            {tp.current}/{tp.target}
+            {tp.unit ? ` ${tp.unit}` : ''}
+          </span>
+        )}
+        {pct !== null && <div className="w-14 flex-shrink-0"><ProgressBar pct={pct} color={tp ? 'var(--accent)' : 'var(--positive)'} height={3} /></div>}
+        {streak > 0 && (
+          <span className="inline-flex items-center gap-0.5 text-[11px] font-medium flex-shrink-0" style={{ color: 'var(--accent-light)' }} title={`${streak}-week streak`}>
+            <Flame className="w-3 h-3" /> {streak}
+          </span>
+        )}
+        <ArrowUpRight className="w-3.5 h-3.5 flex-shrink-0 opacity-0 group-hover/wk:opacity-100 transition-opacity" style={{ color: 'var(--text-tertiary)' }} />
+      </button>
+    </li>
+  );
+}
+
 function GoalTile({
   goal,
+  goals,
   expanded,
   onToggleExpand,
+  onAdd,
+  onRevealGoal,
   onEdit,
   onAdvance,
   onRevert,
@@ -145,6 +191,9 @@ function GoalTile({
   const items = goal.actionItems ?? [];
   const openHelp = goal.helpRequest && !goal.helpRequest.answer ? goal.helpRequest : null;
   const progressPct = tProg ? tProg.pct : mProg ? Math.round((mProg.done / mProg.total) * 100) : null;
+  const parent = goal.category === 'weekly' ? parentOf(goals, goal) : undefined;
+  const children = goal.category === 'yearly' ? childrenOf(goals, goal.id) : [];
+  const openChildren = children.filter((c) => c.phase !== 'achieved');
   const progressColor = tProg ? 'var(--accent)' : 'var(--positive)';
 
   const stop = (e: React.MouseEvent) => e.stopPropagation();
@@ -234,6 +283,16 @@ function GoalTile({
             <span className="inline-flex items-center gap-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
               <ListChecks className="w-3 h-3" /> {mProg.done}/{mProg.total} steps
             </span>
+          )}
+          {parent && (
+            <Chip color="var(--info)" bg="var(--info-dim)" title={`Feeds: ${parent.title}`}>
+              <Link2 className="w-3 h-3" /> <span className="max-w-[160px] truncate">{parent.title}</span>
+            </Chip>
+          )}
+          {children.length > 0 && (
+            <Chip color="var(--info)" bg="var(--info-dim)" title={`${children.length} weekly goal${children.length === 1 ? '' : 's'} feed this`}>
+              <Repeat className="w-3 h-3" /> {openChildren.length} this week
+            </Chip>
           )}
           {openHelp && (
             <Chip color="var(--warning)" bg="var(--warning-dim)">
@@ -352,6 +411,49 @@ function GoalTile({
                   </button>
                 </div>
               </section>
+
+              {/* Yearly: the weekly goals feeding this one */}
+              {goal.category === 'yearly' && (
+                <section>
+                  <div className="flex items-center justify-between mb-2">
+                    <h4 className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                      <Repeat className="w-3.5 h-3.5" /> This week
+                    </h4>
+                    <button onClick={() => onAdd('weekly', goal.id)} className="inline-flex items-center gap-1 text-[11px] font-medium" style={{ color: 'var(--accent-light)' }}>
+                      <Plus className="w-3 h-3" /> Weekly goal
+                    </button>
+                  </div>
+                  {children.length === 0 ? (
+                    <p className="text-sm" style={{ color: 'var(--text-tertiary)' }}>
+                      No weekly goal feeds this yet. Add the repeatable behavior that earns it.
+                    </p>
+                  ) : (
+                    <ul className="space-y-1.5">
+                      {children.map((c) => (
+                        <WeeklyRow key={c.id} child={c} onReveal={() => onRevealGoal(c)} />
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              )}
+
+              {/* Weekly: the yearly goal this feeds */}
+              {parent && (
+                <button
+                  onClick={() => onRevealGoal(parent)}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left transition-colors"
+                  style={{ background: 'var(--info-dim)', border: '1px solid var(--border-subtle)' }}
+                  title="Open the yearly goal"
+                >
+                  <span className="inline-flex items-center gap-2 text-sm min-w-0" style={{ color: 'var(--text-primary)' }}>
+                    <Link2 className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--info)' }} />
+                    <span className="truncate">
+                      Feeds <span className="font-medium">{parent.title}</span>
+                    </span>
+                  </span>
+                  <ArrowUpRight className="w-4 h-4 flex-shrink-0" style={{ color: 'var(--info)' }} />
+                </button>
+              )}
 
               {/* Collaborative: Claude agent */}
               {goal.category === 'collaborative' && (

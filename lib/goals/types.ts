@@ -79,6 +79,8 @@ export interface Goal {
   priority?: Priority;
   target?: GoalTarget;
   recurrence?: Recurrence; // absent === 'none'
+  /** Weekly goals only: the yearly goal this week's work feeds. */
+  parentId?: string;
   completedAt?: string; // EST ISO, set when phase -> 'achieved'
 
   // write/cron-managed bookkeeping (not user-edited directly)
