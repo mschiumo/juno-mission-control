@@ -63,6 +63,31 @@ function resolveParent(goals: GoalsData, v: unknown): string | null | undefined 
   return goals.yearly.some((g) => g.id === v) ? v : undefined;
 }
 
+/** A weekly goal made from a milestone finishes with it: achieved <-> completed. */
+function syncMilestoneFromGoal(goals: GoalsData, goal: Goal) {
+  if (goal.category !== 'weekly' || !goal.parentId || !goal.milestoneId) return;
+  const parent = goals.yearly.find((g) => g.id === goal.parentId);
+  const item = parent?.actionItems?.find((i) => i.id === goal.milestoneId);
+  if (!item) return;
+  if (goal.phase === 'achieved') item.status = 'completed';
+  else if (item.status === 'completed') item.status = 'in-progress';
+}
+
+/** After a yearly goal's steps change, bring its milestone-linked weekly goals along. */
+function syncGoalsFromMilestones(goals: GoalsData, yearly: Goal) {
+  const items = new Map((yearly.actionItems ?? []).map((i) => [i.id, i]));
+  for (const child of goals.weekly) {
+    if (child.parentId !== yearly.id || !child.milestoneId) continue;
+    const item = items.get(child.milestoneId);
+    if (!item) {
+      delete child.milestoneId; // step removed: the goal stays, just unlinked
+      continue;
+    }
+    if (item.status === 'completed' && child.phase !== 'achieved') applyPhase(child, 'achieved');
+    else if (item.status !== 'completed' && child.phase === 'achieved') applyPhase(child, 'in-progress');
+  }
+}
+
 /**
  * Coerce stored JSON into a complete GoalsData and lazily fill bookkeeping.
  * Missing categories backfill to [] (NOT DEFAULT_GOALS — that would resurrect
@@ -79,9 +104,12 @@ function normalizeGoals(raw: Partial<GoalsData> | null | undefined): GoalsData {
     daily: [],
     collaborative: raw?.collaborative ?? [],
   };
-  // Drop dangling parent links (parent deleted or never existed).
-  const yearlyIds = new Set(goals.yearly.map((g) => g.id));
-  for (const g of goals.weekly) if (g.parentId && !yearlyIds.has(g.parentId)) delete g.parentId;
+  // Drop dangling parent / milestone links (parent or its step deleted).
+  const yearlyById = new Map(goals.yearly.map((g) => [g.id, g]));
+  for (const g of goals.weekly) {
+    if (g.parentId && !yearlyById.has(g.parentId)) delete g.parentId;
+    if (g.milestoneId && !(g.parentId && yearlyById.get(g.parentId)?.actionItems?.some((i) => i.id === g.milestoneId))) delete g.milestoneId;
+  }
   for (const cat of CATEGORIES) {
     for (const g of goals[cat]) {
       if (g.recurrence && g.recurrence !== 'none' && !g.lastPeriodKey) {
@@ -157,7 +185,10 @@ export async function POST(request: NextRequest) {
       if (pid === undefined) return NextResponse.json({ success: false, error: 'parentId must be a yearly goal' }, { status: 400 });
       if (pid) goal.parentId = pid;
       else delete goal.parentId;
+      if (!goal.parentId) delete goal.milestoneId;
     }
+    if (newPhase) syncMilestoneFromGoal(goals, goal);
+    if (actionItems !== undefined && cat === 'yearly') syncGoalsFromMilestones(goals, goal);
 
     if (recurrence !== undefined) {
       const prev: Recurrence = goal.recurrence ?? 'none';
@@ -222,7 +253,7 @@ export async function PUT(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { title, category, notes, phase, aiAssisted, actionItems, source, dueDate, priority, target, recurrence, parentId } = body;
+    const { title, category, notes, phase, aiAssisted, actionItems, source, dueDate, priority, target, recurrence, parentId, milestoneId } = body;
 
     if (!title || !category) {
       return NextResponse.json({ success: false, error: 'Missing required fields' }, { status: 400 });
@@ -251,6 +282,18 @@ export async function PUT(request: NextRequest) {
       if (!pid) return NextResponse.json({ success: false, error: 'parentId must be a yearly goal' }, { status: 400 });
       parent = pid;
     }
+    let milestone: string | undefined;
+    if (milestoneId !== undefined && milestoneId !== null && milestoneId !== '') {
+      const parentGoal = parent ? goals.yearly.find((g) => g.id === parent) : undefined;
+      const item = parentGoal?.actionItems?.find((i) => i.id === milestoneId);
+      if (!parentGoal || !item) return NextResponse.json({ success: false, error: 'milestoneId must be a step of the linked yearly goal' }, { status: 400 });
+      if (goals.weekly.some((g) => g.milestoneId === milestoneId && g.parentId === parent)) {
+        return NextResponse.json({ success: false, error: 'That step already has a weekly goal' }, { status: 409 });
+      }
+      milestone = item.id;
+      // Promoting a step means you're on it.
+      if (item.status === 'pending') item.status = 'in-progress';
+    }
 
     const newGoal: Goal = {
       id: randomUUID(),
@@ -266,6 +309,7 @@ export async function PUT(request: NextRequest) {
       target: cleanedTarget ?? undefined,
       recurrence: recur === 'none' ? undefined : recur,
       parentId: parent,
+      milestoneId: milestone,
       createdAt: nowEST,
     };
     if (recur !== 'none') {
@@ -274,6 +318,7 @@ export async function PUT(request: NextRequest) {
       newGoal.streak = { current: 0, best: 0 };
     }
     if (newGoal.phase === 'achieved') newGoal.completedAt = nowEST;
+    if (milestone) syncMilestoneFromGoal(goals, newGoal);
 
     goals[finalCategory].push(newGoal);
     await redis.set(goalsKey(userId), JSON.stringify(goals));
@@ -316,7 +361,13 @@ export async function DELETE(request: NextRequest) {
 
     goals[category as Category] = goals[category as Category].filter((g) => g.id !== goalId);
     // A deleted yearly goal releases its weekly goals (they stay, just unlinked).
-    if (category === 'yearly') for (const g of goals.weekly) if (g.parentId === goalId) delete g.parentId;
+    if (category === 'yearly') {
+      for (const g of goals.weekly) {
+        if (g.parentId !== goalId) continue;
+        delete g.parentId;
+        delete g.milestoneId;
+      }
+    }
     await redis.set(goalsKey(userId), JSON.stringify(goals));
 
     // Drop any recurrence history for the deleted goal so it can't be orphaned.
@@ -383,7 +434,10 @@ export async function PATCH(request: NextRequest) {
     }
     const [goal] = goals[from].splice(goalIndex, 1);
     goal.category = to;
-    if (to !== 'weekly') delete goal.parentId;
+    if (to !== 'weekly') {
+      delete goal.parentId;
+      delete goal.milestoneId;
+    }
     goals[to].push(goal);
     await redis.set(goalsKey(userId), JSON.stringify(goals));
     return NextResponse.json({ success: true, data: goals, timestamp: getNowInEST() });
