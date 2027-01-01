@@ -21,7 +21,7 @@ function longLabel(date: string): string {
   });
 }
 
-// Minimal shape we need from a daily goal to review it.
+// Minimal shape we need from a weekly goal to review it.
 type GoalLite = { id: string; title: string };
 // In-flight answer for one goal card.
 // madeProgress: undefined = not yet picked, null = neutral, true/false = explicit answer.
@@ -57,7 +57,7 @@ export default function JournalEntryModal({
   const isToday = date === getTodayInEST();
 
   // --- Goal-review wizard (final step before submitting today's entry) ---
-  // `goals` holds the in-progress daily goals to review; null while loading.
+  // `goals` holds the in-progress weekly goals to review; null while loading.
   // Only today's entry gets the review step; past entries just keep whatever
   // was stored. Prefill answers from any previously-saved reviews by goal id.
   const [goals, setGoals] = useState<GoalLite[] | null>(isToday ? null : []);
@@ -153,7 +153,9 @@ export default function JournalEntryModal({
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  // Load the owner's in-progress daily goals once (today only).
+  // Load the owner's in-progress weekly goals once (today only). Daily goals
+  // were retired (day-sized items are Habits), so this week's work is what a
+  // day's entry checks in on.
   useEffect(() => {
     if (!isToday) return;
     let cancelled = false;
@@ -161,9 +163,9 @@ export default function JournalEntryModal({
       try {
         const res = await fetch(`/api/goals?_t=${Date.now()}`);
         const data = await res.json();
-        const daily: Array<{ id: string; title: string; phase: string }> =
-          data?.success && Array.isArray(data?.data?.daily) ? data.data.daily : [];
-        const inProgress = daily
+        const weekly: Array<{ id: string; title: string; phase: string }> =
+          data?.success && Array.isArray(data?.data?.weekly) ? data.data.weekly : [];
+        const inProgress = weekly
           .filter((g) => g.phase === 'in-progress')
           .map((g) => ({ id: g.id, title: g.title }));
         if (!cancelled) setGoals(inProgress);
@@ -248,7 +250,7 @@ export default function JournalEntryModal({
   }
 
   // Primary action from the question form: go to the goal review if there are
-  // in-progress daily goals to check off, otherwise save directly.
+  // in-progress weekly goals to check off, otherwise save directly.
   function onFormPrimary() {
     if (reviewGoals.length > 0) {
       setGoalIdx(0);
@@ -454,7 +456,7 @@ export default function JournalEntryModal({
               <p className="text-sm font-semibold text-white">Review Goals Progress</p>
             </div>
             <p className="text-xs text-[#8b949e] mb-4">
-              Did you make progress on your in-progress daily goals today?
+              Did you make progress on your weekly goals today?
             </p>
 
             {/* Progress bar */}
