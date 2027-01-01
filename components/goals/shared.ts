@@ -183,61 +183,6 @@ export function currentWeekMondayEST(): string {
   ).padStart(2, '0')}`;
 }
 
-// ── Focus view ──────────────────────────────────────────────────────────────
-
-export interface FocusGroup {
-  key: string;
-  title: string;
-  accent: string;
-  goals: Goal[];
-}
-
-function focusSort(list: Goal[]): Goal[] {
-  return [...list].sort((a, b) => {
-    const pa = a.priority ? PRIORITY_RANK[a.priority] : 3;
-    const pb = b.priority ? PRIORITY_RANK[b.priority] : 3;
-    if (pa !== pb) return pa - pb;
-    const da = a.dueDate?.slice(0, 10) ?? '9999-99-99';
-    const db = b.dueDate?.slice(0, 10) ?? '9999-99-99';
-    return da < db ? -1 : da > db ? 1 : 0;
-  });
-}
-
-/**
- * "What do I do now" buckets across every category (achieved goals excluded).
- * Each goal lands in exactly one bucket, in priority order of urgency.
- */
-export function buildFocusGroups(goals: GoalsData): FocusGroup[] {
-  const today = getTodayInEST();
-  const open = allGoals(goals).filter((g) => g.phase !== 'achieved');
-  const used = new Set<string>();
-  const take = (pred: (g: Goal) => boolean) => {
-    const picked = open.filter((g) => !used.has(g.id) && pred(g));
-    picked.forEach((g) => used.add(g.id));
-    return focusSort(picked);
-  };
-  const due = (g: Goal) => g.dueDate?.slice(0, 10);
-
-  const groups: FocusGroup[] = [
-    { key: 'overdue', title: 'Overdue', accent: 'var(--negative)', goals: take((g) => !!due(g) && due(g)! < today) },
-    { key: 'today', title: 'Due Today', accent: 'var(--warning)', goals: take((g) => due(g) === today) },
-    { key: 'inprogress', title: 'In Progress', accent: 'var(--warning)', goals: take((g) => g.phase === 'in-progress') },
-    {
-      key: 'week',
-      title: 'Due This Week',
-      accent: 'var(--info)',
-      goals: take((g) => {
-        const d = due(g);
-        if (!d) return false;
-        const diff = daysBetween(today, d);
-        return diff > 0 && diff <= 7;
-      }),
-    },
-    { key: 'priority', title: 'High Priority', accent: 'var(--accent)', goals: take((g) => g.priority === 'high') },
-  ];
-  return groups.filter((grp) => grp.goals.length > 0);
-}
-
 // ── Insights (client-derivable, no history) ──────────────────────────────────
 
 export function computeKpis(goals: GoalsData) {
