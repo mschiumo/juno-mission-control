@@ -8,6 +8,12 @@
  */
 
 export type VisionKind = 'photo' | 'note';
+/** Per-tile size preference. Large tiles drive a taller row; two adjacent small tiles stack inside a row. */
+export type VisionScale = 's' | 'm' | 'l';
+export const VISION_SCALES: VisionScale[] = ['s', 'm', 'l'];
+export function cleanScale(v: unknown): VisionScale | undefined {
+  return v === 's' || v === 'm' || v === 'l' ? v : undefined;
+}
 
 export interface VisionPhoto {
   id: string;
@@ -19,6 +25,8 @@ export interface VisionPhoto {
   /** Natural pixel size — lets the masonry reserve the right height before the image loads. */
   w?: number;
   h?: number;
+  /** Small / medium (default) / large. */
+  scale?: VisionScale;
   addedAt: string; // EST ISO
   /** Set for uploads stored in Redis — tells DELETE there are bytes to drop. */
   stored?: boolean;

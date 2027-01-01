@@ -11,6 +11,7 @@ import {
   VISION_PHOTO_CAP,
   VISION_UPLOAD_MAX_CHARS,
   cleanDim,
+  cleanScale,
   NOTE_W,
   NOTE_H,
   visionBoardKey,
@@ -114,7 +115,7 @@ export async function PUT(request: NextRequest) {
   }
 }
 
-// POST — edit one photo: { id, caption?, w?, h? }. Caption "" clears it; w/h record natural size.
+// POST — edit one photo: { id, caption?, w?, h?, scale? }. Caption "" clears it; w/h record natural size; scale is s|m|l.
 export async function POST(request: NextRequest) {
   const auth = await requireOwner();
   if (auth.error) return auth.error;
@@ -136,6 +137,12 @@ export async function POST(request: NextRequest) {
     if (w && h) {
       photo.w = w;
       photo.h = h;
+    }
+    if ('scale' in body) {
+      const sc = cleanScale(body.scale);
+      if (!sc) return NextResponse.json({ success: false, error: 'scale must be s, m or l' }, { status: 400 });
+      if (sc === 'm') delete photo.scale;
+      else photo.scale = sc;
     }
     await writeBoard(redis, auth.userId, board);
     return NextResponse.json({ success: true, data: board });
