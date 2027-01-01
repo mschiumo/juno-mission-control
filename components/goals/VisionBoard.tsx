@@ -29,6 +29,7 @@ import {
   Sparkles,
   Plus,
   StickyNote,
+  Maximize2,
 } from 'lucide-react';
 import { type VisionPhoto, VISION_CAPTION_MAX, NOTE_W, NOTE_H } from '@/lib/goals/vision-board';
 import { ConfirmDialog } from './GoalModals';
@@ -68,7 +69,7 @@ function maxPerRow(width: number): number {
   return width < 560 ? 2 : width < 900 ? 3 : 8;
 }
 
-function layoutRows(photos: VisionPhoto[], width: number, dims: Dims): Placed[][] {
+function layoutRows(photos: VisionPhoto[], width: number, dims: Dims, justifyAll = false, targetScale = 1): Placed[][] {
   if (width <= 0 || photos.length === 0) return [];
   const rows: Placed[][] = [];
   let cur: VisionPhoto[] = [];
@@ -86,16 +87,18 @@ function layoutRows(photos: VisionPhoto[], width: number, dims: Dims): Placed[][
   for (const p of photos) {
     cur.push(p);
     sum += ratioOf(p, dims);
-    const target = rowTarget(rows.length, width);
+    const target = rowTarget(rows.length, width) * targetScale;
     if (sum * target + GAP * (cur.length - 1) >= width || cur.length >= maxPerRow(width)) {
       flush((width - GAP * (cur.length - 1)) / sum);
     }
   }
   if (cur.length) {
-    const target = rowTarget(rows.length, width);
+    const target = rowTarget(rows.length, width) * targetScale;
     const full = (width - GAP * (cur.length - 1)) / sum;
-    // A sparse last row is justified only if that doesn't blow it up.
-    flush(full <= target * 1.5 ? full : target);
+    // A sparse last row is justified only if that doesn't blow it up — except
+    // in the full-board view, where every row must span so the board reads
+    // as one image.
+    flush(justifyAll || full <= target * 1.5 ? full : target);
   }
   return rows;
 }
@@ -191,6 +194,120 @@ function Sticker({ id, text, tileW, tileH, interactive, onClick }: { id: string;
   );
 }
 
+// ── Note face (shared by the board tile and the full-board modal) ───────────
+
+function NoteFace({ photo, w, h }: { photo: VisionPhoto; w: number; h: number }) {
+  const k = hash(photo.id);
+  return (
+    <div className="absolute inset-0 flex items-center justify-center text-center" style={{ padding: `${h * 0.1}px ${w * 0.08}px` }}>
+      <p
+        style={{
+          color: '#17191c',
+          fontFamily: k % 2 ? 'Georgia, "Times New Roman", serif' : 'var(--font-sans), system-ui, sans-serif',
+          fontWeight: k % 2 ? 600 : 800,
+          textTransform: k % 2 ? 'none' : 'uppercase',
+          letterSpacing: k % 2 ? '0' : '0.02em',
+          fontSize: Math.max(11, Math.min(30, h * 0.13 - Math.max(0, (photo.caption?.length ?? 0) - 24) * 0.25)),
+          lineHeight: 1.2,
+        }}
+      >
+        {photo.caption}
+      </p>
+    </div>
+  );
+}
+
+// ── Full-board modal: the whole collage as one image, scaled to fit ─────────
+
+function BoardModal({ photos, dims, onClose, onOpenPhoto }: { photos: VisionPhoto[]; dims: Dims; onClose: () => void; onOpenPhoto: (photo: VisionPhoto) => void }) {
+  const [vp, setVp] = useState(() => ({ w: typeof window === 'undefined' ? 1200 : window.innerWidth, h: typeof window === 'undefined' ? 800 : window.innerHeight }));
+  useEffect(() => {
+    const onResize = () => setVp({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  // Lay the board out at a fixed virtual width, then scale the whole thing
+  // so it fits the viewport — every tile stays visible at once.
+  const W = vp.w < 640 ? 720 : 1200;
+  // Try a range of row scales and keep the layout that covers the most screen
+  // once scaled to fit, lightly penalising a last row far from its target
+  // height — so the board fills the viewport and ends evenly.
+  const availW = vp.w - 32;
+  const availH = vp.h - 128;
+  const rows = useMemo(() => {
+    let best: Placed[][] = [];
+    let bestScore = -Infinity;
+    for (let k = 0.6; k <= 1.6; k += 0.05) {
+      const r = layoutRows(photos, W, dims, true, k);
+      if (!r.length) return r;
+      const h = r.reduce((acc, row) => acc + row[0].h, 0) + GAP * (r.length - 1);
+      const sc = Math.min(availW / W, availH / h);
+      const covered = (W * sc * h * sc) / (availW * availH);
+      const last = r[r.length - 1];
+      const balance = Math.abs(Math.log(last[0].h / (rowTarget(r.length - 1, W) * k)));
+      const score = covered - 0.08 * balance;
+      if (score > bestScore) {
+        bestScore = score;
+        best = r;
+      }
+    }
+    return best;
+  }, [photos, W, dims, availW, availH]);
+  const H = rows.reduce((a, r) => a + (r[0]?.h ?? 0), 0) + GAP * Math.max(0, rows.length - 1);
+  const scale = Math.min(availW / W, availH / Math.max(1, H), 1.5);
+
+  return createPortal(
+    <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 animate-backdrop-in" onClick={onClose}>
+      <div className="absolute inset-0" style={{ background: 'rgba(0,0,0,0.9)', backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }} />
+      <div className="relative flex flex-col items-center gap-3 animate-zoom-in" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between gap-4" style={{ width: Math.max(280, W * scale) }}>
+          <div className="min-w-0">
+            <p className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.18em]" style={{ color: 'var(--accent-light)' }}>
+              <Sparkles className="w-3 h-3" /> Vision Board
+            </p>
+            <p className="text-xs" style={{ color: 'rgba(255,255,255,0.5)' }}>
+              {photos.length} tile{photos.length !== 1 ? 's' : ''} · click a photo to zoom · Esc to close
+            </p>
+          </div>
+          <button onClick={onClose} className="p-2 rounded-lg flex-shrink-0" style={{ color: '#fff', background: 'rgba(255,255,255,0.08)' }} title="Close">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        <div style={{ width: W * scale, height: H * scale, overflow: 'hidden', borderRadius: 12, boxShadow: '0 40px 120px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.08)' }}>
+          <div className="flex flex-col" style={{ width: W, height: H, gap: GAP, transform: `scale(${scale})`, transformOrigin: 'top left', background: 'var(--surface-2)' }}>
+            {rows.map((row, ri) => (
+              <div key={ri} className="flex" style={{ gap: GAP }}>
+                {row.map(({ photo, w, h }) => {
+                  const isNote = photo.kind === 'note';
+                  return (
+                    <div
+                      key={photo.id}
+                      onClick={() => {
+                        if (!isNote) onOpenPhoto(photo);
+                      }}
+                      className={`relative flex-none overflow-hidden ${isNote ? '' : 'cursor-zoom-in'}`}
+                      style={{ width: w, height: h, borderRadius: 3, background: isNote ? PAPER[hash(photo.id) % PAPER.length] : 'var(--surface-3)' }}
+                    >
+                      {isNote ? (
+                        <NoteFace photo={photo} w={w} h={h} />
+                      ) : (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img src={photo.src} alt={photo.caption ?? ''} draggable={false} className="block w-full h-full" style={{ objectFit: 'fill' }} />
+                      )}
+                      {!isNote && photo.caption && <Sticker id={photo.id} text={photo.caption} tileW={w} tileH={h} interactive={false} />}
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 // ── Tile ─────────────────────────────────────────────────────────────────────
 
 interface TileProps {
@@ -227,9 +344,9 @@ function Tile({ placed, editing, isOver, captionEdit, setCaptionEdit, onSaveCapt
       {...attributes}
       {...listeners}
       onClick={() => {
-        if (!editing && !isDragging && !isNote && canOpen()) onOpen(photo);
+        if (!editing && !isDragging && canOpen()) onOpen(photo);
       }}
-      className={`group/tile relative flex-none overflow-hidden select-none ${editing ? 'cursor-grab' : isNote ? 'cursor-default' : 'cursor-zoom-in'} active:cursor-grabbing`}
+      className={`group/tile relative flex-none overflow-hidden select-none ${editing ? 'cursor-grab' : 'cursor-zoom-in'} active:cursor-grabbing`}
       style={{
         width: w,
         height: h,
@@ -243,21 +360,7 @@ function Tile({ placed, editing, isOver, captionEdit, setCaptionEdit, onSaveCapt
       }}
     >
       {isNote ? (
-        <div className="absolute inset-0 flex items-center justify-center text-center" style={{ padding: `${h * 0.1}px ${w * 0.08}px` }}>
-          <p
-            style={{
-              color: '#17191c',
-              fontFamily: k % 2 ? 'Georgia, "Times New Roman", serif' : 'var(--font-sans), system-ui, sans-serif',
-              fontWeight: k % 2 ? 600 : 800,
-              textTransform: k % 2 ? 'none' : 'uppercase',
-              letterSpacing: k % 2 ? '0' : '0.02em',
-              fontSize: Math.max(11, Math.min(30, h * 0.13 - Math.max(0, (photo.caption?.length ?? 0) - 24) * 0.25)),
-              lineHeight: 1.2,
-            }}
-          >
-            {photo.caption}
-          </p>
-        </div>
+        <NoteFace photo={photo} w={w} h={h} />
       ) : (
         /* eslint-disable-next-line @next/next/no-img-element */
         <img
@@ -351,6 +454,7 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
   const [captionEdit, setCaptionEdit] = useState<{ id: string; value: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<VisionPhoto | null>(null);
   const [lightbox, setLightbox] = useState<number | null>(null);
+  const [boardOpen, setBoardOpen] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -536,6 +640,16 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [lightbox, gallery.length]);
 
+  // Esc closes the full-board view — but only once no photo is zoomed above it.
+  useEffect(() => {
+    if (!boardOpen || lightbox !== null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setBoardOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [boardOpen, lightbox]);
+
   // ── Render ─────────────────────────────────────────────────────────────────
   if (loading) {
     return (
@@ -566,6 +680,11 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          {!editing && photos.length > 0 && (
+            <button onClick={() => setBoardOpen(true)} className={toolbarBtn} style={ghostBtn} title="See the whole board at once">
+              <Maximize2 className="w-3.5 h-3.5" /> View board
+            </button>
+          )}
           {editing && (
             <>
               <button
@@ -686,7 +805,7 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
                         setCaptionEdit={setCaptionEdit}
                         onSaveCaption={saveCaption}
                         onRemove={setDeleteTarget}
-                        onOpen={(p) => setLightbox(gallery.findIndex((x) => x.id === p.id))}
+                        onOpen={() => setBoardOpen(true)}
                         canOpen={() => Date.now() - dragEndedAt.current > 250}
                         onMeasure={onMeasure}
                       />
@@ -728,11 +847,14 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
         )}
       </div>
 
-      {/* Lightbox */}
+      {/* Whole board, scaled to fit */}
+      {boardOpen && <BoardModal photos={photos} dims={dims} onClose={() => setBoardOpen(false)} onOpenPhoto={(p) => setLightbox(gallery.findIndex((x) => x.id === p.id))} />}
+
+      {/* Lightbox (sits above the board modal) */}
       {lightbox !== null &&
         gallery[lightbox] &&
         createPortal(
-          <div className="fixed inset-0 z-[90] flex items-center justify-center animate-backdrop-in" onClick={() => setLightbox(null)}>
+          <div className="fixed inset-0 z-[100] flex items-center justify-center animate-backdrop-in" onClick={() => setLightbox(null)}>
             <div className="absolute inset-0" style={{ background: 'rgba(0,0,0,0.88)', backdropFilter: 'blur(6px)', WebkitBackdropFilter: 'blur(6px)' }} />
             <button className="absolute top-4 right-4 p-2 rounded-lg" style={{ color: '#fff', background: 'rgba(255,255,255,0.08)' }} onClick={() => setLightbox(null)}>
               <X className="w-5 h-5" />
