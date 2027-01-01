@@ -2,23 +2,24 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { Target, Plus, Columns3, Crosshair, BarChart3, Loader2 } from 'lucide-react';
+import { Target, Plus, LayoutGrid, Images, BarChart3, Loader2 } from 'lucide-react';
 import type { ActionItem, ActivityEvent, Category, Goal, GoalsData, Phase } from '@/lib/goals/types';
-import GoalBoard from './goals/GoalBoard';
-import GoalFocus from './goals/GoalFocus';
+import GoalGrid, { type GoalFilter } from './goals/GoalGrid';
+import VisionBoard from './goals/VisionBoard';
 import GoalInsights from './goals/GoalInsights';
 import GoalActivityFeed from './goals/GoalActivityFeed';
-import { GoalEditModal, MilestonesModal, AgentModal, ConfirmDialog, Toast, type GoalFormValue, type ToastState } from './goals/GoalModals';
-import { allGoals, categoryLabels } from './goals/shared';
+import { GoalEditModal, AgentModal, ConfirmDialog, Toast, type GoalFormValue, type ToastState } from './goals/GoalModals';
+import { allGoals } from './goals/shared';
 
-type View = 'board' | 'focus' | 'insights';
+type View = 'goals' | 'vision' | 'insights';
 
-const VIEWS: { id: View; label: string; icon: typeof Columns3 }[] = [
-  { id: 'board', label: 'Board', icon: Columns3 },
-  { id: 'focus', label: 'Focus', icon: Crosshair },
+const VIEWS: { id: View; label: string; icon: typeof LayoutGrid }[] = [
+  { id: 'goals', label: 'Goals', icon: LayoutGrid },
+  { id: 'vision', label: 'Vision Board', icon: Images },
   { id: 'insights', label: 'Insights', icon: BarChart3 },
 ];
 
+const FILTERS: GoalFilter[] = ['all', 'daily', 'weekly', 'yearly', 'collaborative'];
 const EMPTY: GoalsData = { yearly: [], weekly: [], daily: [], collaborative: [] };
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 const clone = (g: GoalsData): GoalsData => JSON.parse(JSON.stringify(g));
@@ -29,17 +30,15 @@ export default function GoalsCard() {
 
   const [goals, setGoals] = useState<GoalsData>(EMPTY);
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<View>('board');
-  const [activeCategory, setActiveCategory] = useState<Category>('daily');
+  const [view, setView] = useState<View>('goals');
+  const [filter, setFilter] = useState<GoalFilter>('all');
+  const [hideDone, setHideDone] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  const [editState, setEditState] = useState<{ mode: 'create' | 'edit'; goal?: Goal } | null>(null);
-  const [milestonesGoalId, setMilestonesGoalId] = useState<string | null>(null);
+  const [editState, setEditState] = useState<{ mode: 'create' | 'edit'; goal?: Goal; category?: Category } | null>(null);
   const [agentGoalId, setAgentGoalId] = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<Goal | null>(null);
-  const [bulkConfirm, setBulkConfirm] = useState(false);
-  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [toast, setToast] = useState<(ToastState & { deletedGoal?: Goal }) | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [activity, setActivity] = useState<ActivityEvent[]>([]);
@@ -48,25 +47,41 @@ export default function GoalsCard() {
   // ── URL <-> state sync ──────────────────────────────────────────────────────
   useEffect(() => {
     const v = searchParams.get('goalView');
-    if (v === 'board' || v === 'focus' || v === 'insights') setView(v);
+    if (v === 'goals' || v === 'vision' || v === 'insights') setView(v);
+    else if (v === 'board' || v === 'focus') setView('goals'); // legacy links
     const t = searchParams.get('goalTab');
-    if (t && ['daily', 'weekly', 'yearly', 'collaborative'].includes(t)) setActiveCategory(t as Category);
+    if (t && (FILTERS as string[]).includes(t)) setFilter(t as GoalFilter);
+    const g = searchParams.get('goal');
+    if (g) setExpandedId(g);
   }, [searchParams]);
 
-  const setParam = (key: string, value: string) => {
+  const setParams = (patch: Record<string, string | null>) => {
     const params = new URLSearchParams(searchParams.toString());
-    params.set(key, value);
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === null) params.delete(k);
+      else params.set(k, v);
+    }
     router.replace(`?${params.toString()}`, { scroll: false });
   };
   const changeView = (v: View) => {
     setView(v);
-    setSelectedIds(new Set());
-    setParam('goalView', v);
+    setParams({ goalView: v });
   };
-  const changeCategory = (c: Category) => {
-    setActiveCategory(c);
-    setSelectedIds(new Set());
-    setParam('goalTab', c);
+  const changeFilter = (f: GoalFilter) => {
+    setFilter(f);
+    setParams({ goalTab: f });
+  };
+  const toggleExpand = (id: string) => {
+    const next = expandedId === id ? null : id;
+    setExpandedId(next);
+    setParams({ goal: next });
+  };
+  /** Jump to a goal's card (used by the edit / agent modals' "milestones" links). */
+  const revealGoal = (goal: Goal) => {
+    if (view !== 'goals') setView('goals');
+    if (filter !== 'all' && filter !== goal.category) setFilter('all');
+    setExpandedId(goal.id);
+    setParams({ goalView: 'goals', goalTab: filter !== 'all' && filter !== goal.category ? 'all' : filter, goal: goal.id });
   };
 
   // ── Toast ────────────────────────────────────────────────────────────────────
@@ -88,10 +103,7 @@ export default function GoalsCard() {
     try {
       const res = await fetch('/api/goals');
       const data = await res.json();
-      if (data.success) {
-        setGoals(data.data);
-        setSelectedIds(new Set());
-      }
+      if (data.success) setGoals(data.data);
     } catch (e) {
       console.error('Failed to fetch goals:', e);
     } finally {
@@ -192,34 +204,12 @@ export default function GoalsCard() {
   const advance = (goal: Goal) => moveGoalPhase(goal, goal.phase === 'not-started' ? 'in-progress' : 'achieved');
   const revert = (goal: Goal) => moveGoalPhase(goal, goal.phase === 'achieved' ? 'in-progress' : 'not-started');
 
-  const reorder = async (orderedIds: string[]) => {
-    const snapshot = goals;
-    const updated = clone(goals);
-    updated[activeCategory] = updated[activeCategory]
-      .map((g) => {
-        const i = orderedIds.indexOf(g.id);
-        return i !== -1 ? { ...g, order: i } : g;
-      })
-      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-    setGoals(updated);
-    try {
-      const res = await fetch('/api/goals', {
-        method: 'PATCH',
-        headers: JSON_HEADERS,
-        body: JSON.stringify({ reorder: true, category: activeCategory, orderedIds }),
-      });
-      if (!res.ok) {
-        setGoals(snapshot);
-        showToast('Failed to reorder', 'error');
-      }
-    } catch {
-      setGoals(snapshot);
-      showToast('Failed to reorder', 'error');
-    }
-  };
-
   const executeDelete = async (goal: Goal) => {
     setDeleteConfirm(null);
+    if (expandedId === goal.id) {
+      setExpandedId(null);
+      setParams({ goal: null });
+    }
     const snapshot = goals;
     const updated = clone(goals);
     updated[goal.category] = updated[goal.category].filter((g) => g.id !== goal.id);
@@ -272,54 +262,16 @@ export default function GoalsCard() {
     }
   };
 
-  const executeBulkDelete = async () => {
-    setBulkDeleting(true);
-    const ids = Array.from(selectedIds);
-    const flat = allGoals(goals);
-    try {
-      for (const id of ids) {
-        const g = flat.find((x) => x.id === id);
-        if (g) await fetch(`/api/goals?goalId=${id}&category=${g.category}`, { method: 'DELETE' });
-      }
-      await fetchGoals();
-      setSelectedIds(new Set());
-      setBulkConfirm(false);
-      showToast(`${ids.length} goal${ids.length !== 1 ? 's' : ''} deleted`);
-    } catch {
-      showToast('Failed to delete some goals', 'error');
-    } finally {
-      setBulkDeleting(false);
-    }
-  };
-
-  const moveSelectedToCategory = async (toCategory: Category) => {
-    const ids = Array.from(selectedIds);
-    if (ids.length === 0) return;
-    const flat = allGoals(goals);
-    try {
-      for (const id of ids) {
-        const g = flat.find((x) => x.id === id);
-        if (g && g.category !== toCategory) {
-          await fetch('/api/goals', {
-            method: 'PATCH',
-            headers: JSON_HEADERS,
-            body: JSON.stringify({ goalId: id, fromCategory: g.category, toCategory }),
-          });
-        }
-      }
-      await fetchGoals();
-      setSelectedIds(new Set());
-      showToast(`Moved to ${categoryLabels[toCategory]}`);
-    } catch {
-      fetchGoals();
-      showToast('Failed to move', 'error');
-    }
-  };
-
-  // ── Milestones (action items) ────────────────────────────────────────────────
-  const milestonesGoal = milestonesGoalId ? allGoals(goals).find((g) => g.id === milestonesGoalId) ?? null : null;
-
+  // ── Steps / milestones (action items) ────────────────────────────────────────
   const persistActionItems = async (goal: Goal, items: ActionItem[]) => {
+    const snapshot = goals;
+    const updated = clone(goals);
+    const arr = updated[goal.category];
+    const idx = arr.findIndex((g) => g.id === goal.id);
+    if (idx > -1) {
+      arr[idx].actionItems = items;
+      setGoals(updated);
+    }
     try {
       const res = await fetch('/api/goals', {
         method: 'POST',
@@ -330,32 +282,26 @@ export default function GoalsCard() {
         const data = await res.json();
         setGoals(data.data);
       } else {
-        showToast('Failed to update milestones', 'error');
+        setGoals(snapshot);
+        showToast('Failed to update steps', 'error');
       }
     } catch {
-      showToast('Failed to update milestones', 'error');
+      setGoals(snapshot);
+      showToast('Failed to update steps', 'error');
     }
   };
-  const addMilestone = (text: string) => {
-    if (!milestonesGoal) return;
-    persistActionItems(milestonesGoal, [
-      ...(milestonesGoal.actionItems ?? []),
+  const addMilestone = (goal: Goal, text: string) =>
+    persistActionItems(goal, [
+      ...(goal.actionItems ?? []),
       { id: `ai-${Date.now()}`, text, status: 'pending', createdAt: new Date().toISOString() },
     ]);
-  };
-  const toggleMilestone = (item: ActionItem) => {
-    if (!milestonesGoal) return;
+  const toggleMilestone = (goal: Goal, item: ActionItem) => {
     const next: ActionItem['status'] =
       item.status === 'pending' ? 'in-progress' : item.status === 'in-progress' ? 'completed' : 'pending';
-    persistActionItems(
-      milestonesGoal,
-      (milestonesGoal.actionItems ?? []).map((i) => (i.id === item.id ? { ...i, status: next } : i)),
-    );
+    persistActionItems(goal, (goal.actionItems ?? []).map((i) => (i.id === item.id ? { ...i, status: next } : i)));
   };
-  const deleteMilestone = (id: string) => {
-    if (!milestonesGoal) return;
-    persistActionItems(milestonesGoal, (milestonesGoal.actionItems ?? []).filter((i) => i.id !== id));
-  };
+  const deleteMilestone = (goal: Goal, id: string) =>
+    persistActionItems(goal, (goal.actionItems ?? []).filter((i) => i.id !== id));
 
   // ── Claude agent handoff ─────────────────────────────────────────────────────
   const agentGoal = agentGoalId ? allGoals(goals).find((g) => g.id === agentGoalId) ?? null : null;
@@ -421,10 +367,9 @@ export default function GoalsCard() {
     (g.resources ?? []).map((r) => ({ goalId: g.id, goalTitle: g.title, resource: r })),
   );
 
-  // Poll for agent progress (and external changes) while idle. Paused during
-  // editing / confirm dialogs / active selection so it can't disrupt those, but
-  // allowed while the Agent or Milestones modal is open so they update live.
-  const idle = !editState && !deleteConfirm && !bulkConfirm && selectedIds.size === 0;
+  // Poll for agent progress (and external changes) while idle. Paused while a
+  // modal is open so it can't disrupt a form mid-edit.
+  const idle = !editState && !deleteConfirm;
   useEffect(() => {
     if (!idle) return;
     const t = setInterval(() => {
@@ -444,6 +389,9 @@ export default function GoalsCard() {
       </div>
     );
   }
+
+  const openCreate = (category?: Category) =>
+    setEditState({ mode: 'create', category: category ?? (filter === 'all' ? 'daily' : filter) });
 
   return (
     <div className="card animate-fade-up">
@@ -481,81 +429,67 @@ export default function GoalsCard() {
               );
             })}
           </div>
-          <button
-            onClick={() => setEditState({ mode: 'create' })}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
-            style={{ background: 'var(--accent)', color: '#fff' }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Add Goal</span>
-          </button>
+          {view === 'goals' && (
+            <button
+              onClick={() => openCreate()}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
+              style={{ background: 'var(--accent)', color: '#fff' }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Add Goal</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* Active view */}
-      {view === 'board' && (
-        <GoalBoard
-          goals={goals}
-          activeCategory={activeCategory}
-          onCategoryChange={changeCategory}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          selectedIds={selectedIds}
-          setSelectedIds={setSelectedIds}
-          onAdd={() => setEditState({ mode: 'create' })}
-          onReorder={reorder}
-          onMovePhase={moveGoalPhase}
-          onBulkDelete={() => setBulkConfirm(true)}
-          onMoveCategory={moveSelectedToCategory}
-          onOpen={(g) => setEditState({ mode: 'edit', goal: g })}
-          onAdvance={advance}
-          onRevert={revert}
-          onDelete={(g) => setDeleteConfirm(g)}
-          onOpenMilestones={(g) => setMilestonesGoalId(g.id)}
-        />
+      {view === 'goals' && (
+        <>
+          <GoalGrid
+            goals={goals}
+            filter={filter}
+            onFilterChange={changeFilter}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            hideDone={hideDone}
+            onHideDoneChange={setHideDone}
+            expandedId={expandedId}
+            onToggleExpand={toggleExpand}
+            onAdd={openCreate}
+            onEdit={(g) => setEditState({ mode: 'edit', goal: g })}
+            onAdvance={advance}
+            onRevert={revert}
+            onDelete={(g) => setDeleteConfirm(g)}
+            onAddMilestone={addMilestone}
+            onToggleMilestone={toggleMilestone}
+            onDeleteMilestone={deleteMilestone}
+            onOpenAgent={(g) => setAgentGoalId(g.id)}
+            onAnswerHelp={answerHelp}
+          />
+          {filter === 'collaborative' && (
+            <GoalActivityFeed events={activity} helpGoals={helpGoals} resources={resources} onAnswer={answerHelp} loading={activityLoading} />
+          )}
+        </>
       )}
-      {view === 'focus' && (
-        <GoalFocus
-          goals={goals}
-          onAdd={() => setEditState({ mode: 'create' })}
-          onOpen={(g) => setEditState({ mode: 'edit', goal: g })}
-          onAdvance={advance}
-          onRevert={revert}
-          onDelete={(g) => setDeleteConfirm(g)}
-          onOpenMilestones={(g) => setMilestonesGoalId(g.id)}
-        />
-      )}
+      {view === 'vision' && <VisionBoard showToast={showToast} />}
       {view === 'insights' && <GoalInsights goals={goals} />}
-
-      {view === 'board' && activeCategory === 'collaborative' && (
-        <GoalActivityFeed events={activity} helpGoals={helpGoals} resources={resources} onAnswer={answerHelp} loading={activityLoading} />
-      )}
 
       {/* Modals */}
       {editState && (
         <GoalEditModal
           mode={editState.mode}
           goal={editState.goal}
-          defaultCategory={activeCategory}
+          defaultCategory={editState.category ?? 'daily'}
           onClose={() => setEditState(null)}
           onSubmit={handleEditSubmit}
           onOpenMilestones={(g) => {
             setEditState(null);
-            setMilestonesGoalId(g.id);
+            revealGoal(g);
           }}
           onOpenAgent={(g) => {
             setEditState(null);
             setAgentGoalId(g.id);
           }}
-        />
-      )}
-      {milestonesGoal && (
-        <MilestonesModal
-          goal={milestonesGoal}
-          onClose={() => setMilestonesGoalId(null)}
-          onAdd={addMilestone}
-          onToggle={toggleMilestone}
-          onDelete={deleteMilestone}
         />
       )}
       {agentGoal && (
@@ -566,7 +500,7 @@ export default function GoalsCard() {
           onRecall={recallFromAgent}
           onOpenMilestones={(g) => {
             setAgentGoalId(null);
-            setMilestonesGoalId(g.id);
+            revealGoal(g);
           }}
         />
       )}
@@ -576,15 +510,6 @@ export default function GoalsCard() {
           message={`“${deleteConfirm.title}” will be deleted. You can undo right after.`}
           onConfirm={() => executeDelete(deleteConfirm)}
           onCancel={() => setDeleteConfirm(null)}
-        />
-      )}
-      {bulkConfirm && (
-        <ConfirmDialog
-          title={`Delete ${selectedIds.size} goal${selectedIds.size !== 1 ? 's' : ''}?`}
-          message="This cannot be undone."
-          loading={bulkDeleting}
-          onConfirm={executeBulkDelete}
-          onCancel={() => setBulkConfirm(false)}
         />
       )}
       {toast && <Toast toast={toast} onUndo={undoDelete} onDismiss={dismissToast} />}
