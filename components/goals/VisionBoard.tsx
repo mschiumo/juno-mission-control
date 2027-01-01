@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   DndContext,
   DragOverlay,
@@ -32,9 +33,12 @@ import {
   Maximize2,
   Download,
   FileText,
+  LayoutGrid,
+  ListChecks,
 } from 'lucide-react';
 import { type VisionPhoto, type VisionScale, VISION_CAPTION_MAX, VISION_SCALES, NOTE_W, NOTE_H } from '@/lib/goals/vision-board';
 import { ConfirmDialog } from './GoalModals';
+import YearList from './YearList';
 
 // ── Layout ───────────────────────────────────────────────────────────────────
 // Collage = "justified rows": photos are laid left→right at a row's target
@@ -786,7 +790,18 @@ interface VisionBoardProps {
   showToast: (message: string, type?: 'success' | 'error') => void;
 }
 
+type VisionTab = 'board' | 'list';
+
 export default function VisionBoard({ showToast }: VisionBoardProps) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const tab: VisionTab = searchParams.get('visionTab') === 'list' ? 'list' : 'board';
+  const setTab = (t: VisionTab) => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (t === 'list') params.set('visionTab', 'list');
+    else params.delete('visionTab');
+    router.replace(`?${params.toString()}`, { scroll: false });
+  };
   const [photos, setPhotos] = useState<VisionPhoto[]>([]);
   const [dims, setDims] = useState<Dims>({});
   const [loading, setLoading] = useState(true);
@@ -994,10 +1009,46 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
   }, [boardOpen, lightbox]);
 
   // ── Render ─────────────────────────────────────────────────────────────────
+  const subTabs = (
+    <div className="flex items-center gap-1 p-1 rounded-xl mb-4 w-fit" style={{ background: 'var(--surface-2)', border: '1px solid var(--border-default)' }}>
+      {(
+        [
+          { id: 'board', label: 'Board', Icon: LayoutGrid },
+          { id: 'list', label: '2027 Goals', Icon: ListChecks },
+        ] as { id: VisionTab; label: string; Icon: typeof LayoutGrid }[]
+      ).map(({ id, label, Icon }) => {
+        const active = tab === id;
+        return (
+          <button
+            key={id}
+            onClick={() => setTab(id)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
+            style={active ? { background: 'var(--accent)', color: '#fff' } : { color: 'var(--text-secondary)' }}
+            aria-pressed={active}
+          >
+            <Icon className="w-3.5 h-3.5" /> {label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  if (tab === 'list') {
+    return (
+      <div>
+        {subTabs}
+        <YearList />
+      </div>
+    );
+  }
+
   if (loading) {
     return (
-      <div className="flex items-center justify-center" style={{ minHeight: 360 }}>
-        <Loader2 className="w-6 h-6 animate-spin" style={{ color: 'var(--text-tertiary)' }} />
+      <div>
+        {subTabs}
+        <div className="flex items-center justify-center" style={{ minHeight: 360 }}>
+          <Loader2 className="w-6 h-6 animate-spin" style={{ color: 'var(--text-tertiary)' }} />
+        </div>
       </div>
     );
   }
@@ -1007,6 +1058,7 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
 
   return (
     <div>
+      {subTabs}
       {/* Header strip */}
       <div className="flex items-end justify-between gap-3 mb-4 flex-wrap">
         <div>
