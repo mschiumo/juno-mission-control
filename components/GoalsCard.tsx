@@ -526,7 +526,7 @@ export default function GoalsCard() {
       )}
       {view === 'vision' && <VisionBoard showToast={showToast} />}
       {view === 'reading' && <ReadingList showToast={showToast} />}
-      {view === 'insights' && <GoalInsights goals={goals} />}
+      {view === 'insights' && <GoalInsights goals={goals} onRevealGoal={revealGoal} />}
 
       {/* Modals */}
       {editState && (
