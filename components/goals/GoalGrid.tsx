@@ -1,6 +1,9 @@
 'use client';
 
 import React, { useState } from 'react';
+import { DndContext, KeyboardSensor, PointerSensor, TouchSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import {
   Plus,
   Search,
@@ -29,6 +32,7 @@ import {
   Link2,
   ArrowUpRight,
   Inbox,
+  GripVertical,
 } from 'lucide-react';
 import type { ActionItem, Category, Goal, GoalsData } from '@/lib/goals/types';
 import {
@@ -65,6 +69,8 @@ export interface GoalGridProps {
   expandedId: string | null;
   onToggleExpand: (id: string) => void;
   onAdd: (category?: Category, parentId?: string) => void;
+  /** Persist a manual order for one category (full ordered id list). */
+  onReorder: (category: Category, orderedIds: string[]) => void;
   /** Jump to another goal's card, switching filter if needed. */
   onRevealGoal: (goal: Goal) => void;
   onEdit: (goal: Goal) => void;
@@ -227,7 +233,7 @@ function GoalTile({
       <button
         type="button"
         onClick={() => onToggleExpand(goal.id)}
-        className="w-full text-left pl-4 pr-3.5 pt-3.5 pb-3 flex flex-col gap-2.5 rounded-xl transition-colors"
+        className={`w-full text-left pl-4 ${expanded ? 'pr-3.5' : 'pr-9'} pt-3.5 pb-3 flex flex-col gap-2.5 rounded-xl transition-colors`}
         onMouseEnter={(e) => {
           if (!expanded) e.currentTarget.parentElement!.style.background = 'var(--surface-hover)';
         }}
@@ -651,6 +657,60 @@ function GoalTile({
   );
 }
 
+// ── Drag-and-drop ─────────────────────────────────────────────────────────────
+
+/** A goal card with a grip handle; dragging is off while the card is expanded. */
+function SortableTile(props: CardProps) {
+  const { goal, expanded } = props;
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: goal.id, disabled: expanded });
+  return (
+    <div
+      ref={setNodeRef}
+      className={`relative ${expanded ? 'sm:col-span-2 xl:col-span-3' : ''}`}
+      style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.55 : 1, zIndex: isDragging ? 20 : undefined }}
+      data-goal-id={goal.id}
+    >
+      <GoalTile {...props} />
+      {!expanded && (
+        <button
+          ref={setActivatorNodeRef}
+          {...attributes}
+          {...listeners}
+          className="absolute top-3 right-3 p-1 rounded-md cursor-grab active:cursor-grabbing touch-none opacity-40 hover:opacity-100 focus:opacity-100 transition-opacity"
+          style={{ color: 'var(--text-tertiary)' }}
+          aria-label="Drag to reorder"
+          title="Drag to reorder"
+        >
+          <GripVertical className="w-3.5 h-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** One sortable grid of cards (the live grid or the backlog of a section). */
+function SortableGroup({ list, category, gridProps, onMove }: { list: Goal[]; category: Category; gridProps: GoalGridProps; onMove: (category: Category, activeId: string, overId: string) => void }) {
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 8 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  const onDragEnd = (e: DragEndEvent) => {
+    if (e.over && e.active.id !== e.over.id) onMove(category, String(e.active.id), String(e.over.id));
+  };
+  return (
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+      <SortableContext items={list.map((g) => g.id)} strategy={rectSortingStrategy}>
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+          {list.map((g) => (
+            <SortableTile key={g.id} {...gridProps} goal={g} expanded={gridProps.expandedId === g.id} />
+          ))}
+        </div>
+      </SortableContext>
+    </DndContext>
+  );
+}
+
 // ── Grid ──────────────────────────────────────────────────────────────────────
 
 export default function GoalGrid(props: GoalGridProps) {
@@ -672,6 +732,16 @@ export default function GoalGrid(props: GoalGridProps) {
     });
   // A search reveals backlog matches without needing a click.
   const searching = searchQuery.trim().length > 0;
+
+  // Drop = move the dragged goal to the target's slot in the category's full saved
+  // order, so goals in other groups (backlog / done) keep their relative places.
+  const moveGoal = (category: Category, activeId: string, overId: string) => {
+    const full = sortGoals(goals[category]).map((g) => g.id);
+    const from = full.indexOf(activeId);
+    const to = full.indexOf(overId);
+    if (from === -1 || to === -1 || from === to) return;
+    props.onReorder(category, arrayMove(full, from, to));
+  };
 
   return (
     <div>
@@ -773,11 +843,7 @@ export default function GoalGrid(props: GoalGridProps) {
                   Nothing in progress — pick something from the backlog and press Start.
                 </p>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-                  {live.map((g) => (
-                    <GoalTile key={g.id} {...props} goal={g} expanded={expandedId === g.id} />
-                  ))}
-                </div>
+                <SortableGroup list={live} category={cat} gridProps={props} onMove={moveGoal} />
               )}
 
               {backlog.length > 0 && (
@@ -799,10 +865,8 @@ export default function GoalGrid(props: GoalGridProps) {
                     <ChevronDown className="w-3.5 h-3.5 transition-transform duration-200" style={{ transform: showBacklog ? 'rotate(180deg)' : 'none' }} />
                   </button>
                   {showBacklog && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 mt-3">
-                      {backlog.map((g) => (
-                        <GoalTile key={g.id} {...props} goal={g} expanded={expandedId === g.id} />
-                      ))}
+                    <div className="mt-3">
+                      <SortableGroup list={backlog} category={cat} gridProps={props} onMove={moveGoal} />
                     </div>
                   )}
                 </div>

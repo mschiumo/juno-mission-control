@@ -266,6 +266,34 @@ export default function GoalsCard() {
     }
   };
 
+  // ── Manual order (drag and drop) ─────────────────────────────────────────────
+  const reorderGoals = async (category: Category, orderedIds: string[]) => {
+    const snapshot = goals;
+    const updated = clone(goals);
+    const rank = new Map(orderedIds.map((id, i) => [id, i]));
+    updated[category] = updated[category]
+      .map((g) => ({ ...g, order: rank.has(g.id) ? rank.get(g.id)! : g.order ?? 0 }))
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    setGoals(updated);
+    try {
+      const res = await fetch('/api/goals', {
+        method: 'PATCH',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ reorder: true, category, orderedIds }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setGoals(data.data);
+      } else {
+        setGoals(snapshot);
+        showToast('Failed to save order', 'error');
+      }
+    } catch {
+      setGoals(snapshot);
+      showToast('Failed to save order', 'error');
+    }
+  };
+
   // ── Steps / milestones (action items) ────────────────────────────────────────
   const persistActionItems = async (goal: Goal, items: ActionItem[]) => {
     const snapshot = goals;
@@ -460,6 +488,7 @@ export default function GoalsCard() {
             expandedId={expandedId}
             onToggleExpand={toggleExpand}
             onAdd={openCreate}
+            onReorder={reorderGoals}
             onRevealGoal={revealGoal}
             onEdit={(g) => setEditState({ mode: 'edit', goal: g })}
             onAdvance={advance}
