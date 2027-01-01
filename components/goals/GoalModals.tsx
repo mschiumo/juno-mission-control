@@ -77,7 +77,7 @@ function Segmented<T extends string>({
 
 // ── Modal shell ───────────────────────────────────────────────────────────────
 
-function ModalShell({
+export function ModalShell({
   title,
   subtitle,
   icon,
