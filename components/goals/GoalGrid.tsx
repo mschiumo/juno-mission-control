@@ -221,7 +221,7 @@ function GoalTile({
 
   return (
     <div
-      className={`relative flex flex-col rounded-xl border transition-all ${expanded ? 'sm:col-span-2 xl:col-span-3' : ''}`}
+      className={`relative flex flex-col h-full rounded-xl border transition-all ${expanded ? 'sm:col-span-2 xl:col-span-3' : ''}`}
       style={{
         background: expanded ? 'var(--surface-1)' : 'var(--surface-2)',
         borderColor: expanded ? 'var(--border-focus)' : 'var(--border-default)',
@@ -236,7 +236,7 @@ function GoalTile({
       <button
         type="button"
         onClick={() => onToggleExpand(goal.id)}
-        className={`w-full text-left pl-4 ${expanded ? 'pr-3.5' : 'pr-9'} pt-3.5 pb-3 flex flex-col gap-2.5 rounded-xl transition-colors`}
+        className={`w-full text-left pl-4 ${expanded ? 'pr-3.5' : 'flex-1 pr-10'} pt-3.5 pb-3.5 flex flex-col gap-2.5 rounded-xl transition-colors`}
         onMouseEnter={(e) => {
           if (!expanded) e.currentTarget.parentElement!.style.background = 'var(--surface-hover)';
         }}
@@ -247,7 +247,7 @@ function GoalTile({
       >
         <div className="flex items-start gap-2">
           <p
-            className="flex-1 min-w-0 text-[14.5px] font-medium leading-snug break-words"
+            className={`flex-1 min-w-0 text-[14.5px] font-medium leading-snug break-words ${expanded ? '' : 'line-clamp-2'}`}
             style={{
               color: isAchieved ? 'var(--text-tertiary)' : 'var(--text-primary)',
               textDecoration: isAchieved ? 'line-through' : 'none',
@@ -292,11 +292,6 @@ function GoalTile({
               <Calendar className="w-3 h-3" /> {due.label}
             </span>
           )}
-          {mProg && (
-            <span className="inline-flex items-center gap-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-              <ListChecks className="w-3 h-3" /> {mProg.done}/{mProg.total} steps
-            </span>
-          )}
           {parent && (
             <Chip color="var(--info)" bg="var(--info-dim)" title={`Feeds: ${parent.title}`}>
               <Link2 className="w-3 h-3" /> <span className="max-w-[160px] truncate">{parent.title}</span>
@@ -319,12 +314,23 @@ function GoalTile({
           )}
         </div>
 
-        {progressPct !== null && !expanded && (
-          <div className="flex items-center gap-2">
-            <ProgressBar pct={progressPct} color={progressColor} />
-            <span className="text-[11px] font-medium tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-              {progressPct}%
-            </span>
+        {!expanded && (
+          <div className="mt-auto pt-1 flex items-center gap-2" style={{ opacity: progressPct === null ? 0.45 : 1 }}>
+            <ProgressBar pct={progressPct ?? 0} color={progressColor} />
+            {progressPct !== null && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium tabular-nums whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                {tProg ? (
+                  <>
+                    {tProg.current}/{tProg.target}
+                    {tProg.unit ? ` ${tProg.unit}` : ''}
+                  </>
+                ) : (
+                  <>
+                    <ListChecks className="w-3 h-3" /> {mProg!.done}/{mProg!.total}
+                  </>
+                )}
+              </span>
+            )}
           </div>
         )}
       </button>
@@ -695,7 +701,7 @@ function SortableTile(props: CardProps) {
   return (
     <div
       ref={setNodeRef}
-      className={`relative ${expanded ? 'sm:col-span-2 xl:col-span-3' : ''}`}
+      className={`relative h-full ${expanded ? 'sm:col-span-2 xl:col-span-3' : ''}`}
       style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.55 : 1, zIndex: isDragging ? 20 : undefined }}
       data-goal-id={goal.id}
     >
@@ -705,7 +711,7 @@ function SortableTile(props: CardProps) {
           ref={setActivatorNodeRef}
           {...attributes}
           {...listeners}
-          className="absolute top-3 right-3 p-1 rounded-md cursor-grab active:cursor-grabbing touch-none opacity-40 hover:opacity-100 focus:opacity-100 transition-opacity"
+          className="absolute top-[13px] right-2.5 p-1 rounded-md cursor-grab active:cursor-grabbing touch-none opacity-40 hover:opacity-100 focus:opacity-100 transition-opacity"
           style={{ color: 'var(--text-tertiary)' }}
           aria-label="Drag to reorder"
           title="Drag to reorder"
@@ -727,10 +733,11 @@ function SortableGroup({ list, category, gridProps, onMove }: { list: Goal[]; ca
   const onDragEnd = (e: DragEndEvent) => {
     if (e.over && e.active.id !== e.over.id) onMove(category, String(e.active.id), String(e.over.id));
   };
+  const anyExpanded = list.some((g) => g.id === gridProps.expandedId);
   return (
     <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
       <SortableContext items={list.map((g) => g.id)} strategy={rectSortingStrategy}>
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+        <div className={`grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 ${anyExpanded ? '' : 'auto-rows-fr'}`}>
           {list.map((g) => (
             <SortableTile key={g.id} {...gridProps} goal={g} expanded={gridProps.expandedId === g.id} />
           ))}
