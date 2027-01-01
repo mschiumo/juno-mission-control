@@ -1,8 +1,11 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { DndContext, KeyboardSensor, PointerSensor, TouchSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
+import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowUpRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, Flag, Loader2, Plus } from 'lucide-react';
+import { ArrowUpRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, Flag, GripVertical, Loader2, Plus } from 'lucide-react';
 import type { ActionItem, Goal, GoalsData, Phase } from '@/lib/goals/types';
 import { sortGoals } from './shared';
 
@@ -43,6 +46,7 @@ function Row({
   const done = goal.phase === 'achieved';
   const doneCount = items.filter((i) => i.status === 'completed').length;
   const Chevron = expanded ? ChevronDown : ChevronRight;
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: goal.id, disabled: expanded });
   const submit = () => {
     const t = text.trim();
     if (!t) return;
@@ -52,12 +56,33 @@ function Row({
 
   return (
     <li
+      ref={setNodeRef}
       className="rounded-xl transition-colors"
-      style={{ background: expanded ? 'var(--surface-2)' : 'transparent', border: `1px solid ${expanded ? 'var(--border-default)' : 'transparent'}` }}
+      style={{
+        background: expanded ? 'var(--surface-2)' : 'transparent',
+        border: `1px solid ${expanded ? 'var(--border-default)' : 'transparent'}`,
+        transform: CSS.Transform.toString(transform),
+        transition,
+        opacity: isDragging ? 0.55 : 1,
+        position: 'relative',
+        zIndex: isDragging ? 20 : undefined,
+      }}
       data-goal-id={goal.id}
       data-expanded={expanded}
     >
       <div className="flex items-center gap-3 px-2 py-2">
+        <button
+          ref={setActivatorNodeRef}
+          {...attributes}
+          {...listeners}
+          disabled={expanded}
+          className="shrink-0 -ml-1 p-0.5 rounded cursor-grab active:cursor-grabbing touch-none opacity-40 hover:opacity-100 focus:opacity-100 disabled:opacity-0 transition-opacity"
+          style={{ color: 'var(--text-tertiary)' }}
+          aria-label="Drag to reorder"
+          title="Drag to reorder"
+        >
+          <GripVertical className="w-3.5 h-3.5" />
+        </button>
         <button onClick={onToggleDone} className="shrink-0 active:scale-95 transition-transform" aria-pressed={done} aria-label={done ? 'Reopen goal' : 'Mark goal done'}>
           {done ? <CheckCircle2 className="w-5 h-5" style={{ color: 'var(--accent)' }} /> : <Circle className="w-5 h-5" style={{ color: 'var(--text-tertiary)' }} />}
         </button>
@@ -210,6 +235,32 @@ export default function YearlyList({ showToast }: { showToast: (message: string,
     params.delete('visionTab');
     router.replace(`?${params.toString()}`, { scroll: false });
   };
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 8 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+  /** Drop = move to the target's slot in the full saved Yearly order (shared with the Goals tab). */
+  const onDragEnd = async (e: DragEndEvent) => {
+    if (!yearly || !e.over || e.active.id === e.over.id) return;
+    const full = sortGoals(yearly).map((g) => g.id);
+    const from = full.indexOf(String(e.active.id));
+    const to = full.indexOf(String(e.over.id));
+    if (from === -1 || to === -1) return;
+    const orderedIds = arrayMove(full, from, to);
+    const prev = yearly;
+    const rank = new Map(orderedIds.map((id, i) => [id, i]));
+    setYearly(yearly.map((g) => ({ ...g, order: rank.get(g.id) ?? g.order ?? 0 })));
+    try {
+      const res = await fetch('/api/goals', { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ reorder: true, category: 'yearly', orderedIds }) });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to save order');
+      setYearly((json.data as GoalsData).yearly);
+    } catch (err) {
+      setYearly(prev);
+      showToast(err instanceof Error ? err.message : 'Failed to save order', 'error');
+    }
+  };
   const toggleExpand = (id: string) =>
     setExpanded((s) => {
       const n = new Set(s);
@@ -258,9 +309,11 @@ export default function YearlyList({ showToast }: { showToast: (message: string,
               <p className="text-[10px] uppercase tracking-[0.16em] px-2 mb-1" style={{ color: 'var(--text-tertiary)' }}>
                 {label} · {rows.length}
               </p>
-              <ul className="m-0 p-0 list-none flex flex-col gap-0.5">
-                {rows.map((goal) => (
-                  <Row
+              <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+                <SortableContext items={rows.map((g) => g.id)} strategy={verticalListSortingStrategy}>
+                  <ul className="m-0 p-0 list-none flex flex-col gap-0.5">
+                    {rows.map((goal) => (
+                      <Row
                     key={goal.id}
                     goal={goal}
                     expanded={expanded.has(goal.id)}
@@ -271,7 +324,9 @@ export default function YearlyList({ showToast }: { showToast: (message: string,
                     onOpen={() => openInGoals(goal)}
                   />
                 ))}
-              </ul>
+                  </ul>
+                </SortableContext>
+              </DndContext>
             </div>
           );
         })
