@@ -2,20 +2,22 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { Target, Plus, LayoutGrid, Images, BarChart3, Loader2 } from 'lucide-react';
+import { Target, Plus, LayoutGrid, Images, BarChart3, BookOpen, Loader2 } from 'lucide-react';
 import type { ActionItem, ActivityEvent, Category, Goal, GoalsData, Phase } from '@/lib/goals/types';
 import GoalGrid, { type GoalFilter } from './goals/GoalGrid';
 import VisionBoard from './goals/VisionBoard';
+import ReadingList from './goals/ReadingList';
 import GoalInsights from './goals/GoalInsights';
 import GoalActivityFeed from './goals/GoalActivityFeed';
 import { GoalEditModal, AgentModal, ConfirmDialog, Toast, type GoalFormValue, type ToastState } from './goals/GoalModals';
 import { allGoals } from './goals/shared';
 
-type View = 'goals' | 'vision' | 'insights';
+type View = 'goals' | 'vision' | 'reading' | 'insights';
 
 const VIEWS: { id: View; label: string; icon: typeof LayoutGrid }[] = [
   { id: 'goals', label: 'Goals', icon: LayoutGrid },
   { id: 'vision', label: 'Vision Board', icon: Images },
+  { id: 'reading', label: 'Reading', icon: BookOpen },
   { id: 'insights', label: 'Insights', icon: BarChart3 },
 ];
 
@@ -47,7 +49,7 @@ export default function GoalsCard() {
   // ── URL <-> state sync ──────────────────────────────────────────────────────
   useEffect(() => {
     const v = searchParams.get('goalView');
-    if (v === 'goals' || v === 'vision' || v === 'insights') setView(v);
+    if (v === 'goals' || v === 'vision' || v === 'reading' || v === 'insights') setView(v);
     else if (v === 'board' || v === 'focus') setView('goals'); // legacy links
     const t = searchParams.get('goalTab');
     if (t && (FILTERS as string[]).includes(t)) setFilter(t as GoalFilter);
@@ -523,6 +525,7 @@ export default function GoalsCard() {
         </>
       )}
       {view === 'vision' && <VisionBoard showToast={showToast} />}
+      {view === 'reading' && <ReadingList showToast={showToast} />}
       {view === 'insights' && <GoalInsights goals={goals} onRevealGoal={revealGoal} />}
 
       {/* Modals */}
