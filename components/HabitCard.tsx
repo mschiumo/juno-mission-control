@@ -28,6 +28,7 @@ import {
   frequencyGoal,
   frequencyLabel,
   frequencyPeriod,
+  isWeeklyCadence,
   skipCoversPeriod,
 } from '@/lib/habit-frequency';
 import { isWeekdayOnlyHabit } from '@/lib/habit-progress';
@@ -838,13 +839,24 @@ export default function HabitCard() {
   const visibleHabits = marketClosed ? habits.filter(h => !isWeekdayOnlyHabit(h)) : habits;
   const hiddenTradingCount = habits.length - visibleHabits.length;
 
+  // Weekly-cadence habits (once per week / once per month, e.g. "Volunteer")
+  // render under their own divider and stay out of today's tally — an undone
+  // once-a-week habit isn't a miss on any particular day. The weekly bar and
+  // the Total stat still count them.
+  const dailyHabits = visibleHabits.filter(h => !isWeeklyCadence(h.frequency));
+  const weeklyHabits = visibleHabits.filter(h => isWeeklyCadence(h.frequency));
+  // Daily first, then weekly — the order dnd-kit sees must match what's rendered.
+  const orderedHabits = [...dailyHabits, ...weeklyHabits];
+  const weeklyGroupLabel = weeklyHabits.some(h => periodOf(h) === 'month') ? 'Weekly & monthly' : 'Weekly';
+
   // Paused habits stay in the visible list (faded, uncheckable) but drop out
   // of today's numbers — same treatment as weekend-hidden trading habits.
   const activeHabits = visibleHabits.filter(h => !h.paused);
-  const visibleCompletedToday = activeHabits.filter(isDone).length;
+  const activeDailyHabits = dailyHabits.filter(h => !h.paused);
+  const visibleCompletedToday = activeDailyHabits.filter(isDone).length;
 
-  const completionRate = activeHabits.length > 0
-    ? Math.round((visibleCompletedToday / activeHabits.length) * 100)
+  const completionRate = activeDailyHabits.length > 0
+    ? Math.round((visibleCompletedToday / activeDailyHabits.length) * 100)
     : 0;
 
   const getDayLabels = () => {
@@ -902,7 +914,7 @@ export default function HabitCard() {
           <Activity className="w-4 h-4 text-[#F97316]" />
           <h2 className="text-sm font-semibold text-white">Habits</h2>
           <span className="text-[10px] text-[#8b949e]">
-            {visibleCompletedToday}/{activeHabits.length} today
+            {visibleCompletedToday}/{activeDailyHabits.length} today
           </span>
           {getSyncIndicator()}
         </div>
@@ -1004,10 +1016,10 @@ export default function HabitCard() {
               </div>
             ) : (
               <SortableContext
-                items={visibleHabits.map(h => h.id)}
+                items={orderedHabits.map(h => h.id)}
                 strategy={verticalListSortingStrategy}
               >
-                {visibleHabits.map((habit) => (
+                {dailyHabits.map((habit) => (
                   <SortableHabitItem
                     key={habit.id}
                     habit={habit}
@@ -1020,6 +1032,35 @@ export default function HabitCard() {
                     disabled={hasPendingChanges}
                   />
                 ))}
+                {weeklyHabits.length > 0 && (
+                  <>
+                    {/* Divider: once-a-week / once-a-month habits live below it and don't count toward today's %. */}
+                    <div
+                      className={`flex items-center gap-2 ${dailyHabits.length > 0 ? 'pt-2' : ''}`}
+                      role="separator"
+                      aria-label={`${weeklyGroupLabel} habits`}
+                    >
+                      <div className="h-px flex-1 bg-[#30363d]" />
+                      <span className="text-[10px] text-[#8b949e] uppercase tracking-wider font-medium">
+                        {weeklyGroupLabel}
+                      </span>
+                      <div className="h-px flex-1 bg-[#30363d]" />
+                    </div>
+                    {weeklyHabits.map((habit) => (
+                      <SortableHabitItem
+                        key={habit.id}
+                        habit={habit}
+                        onToggle={toggleHabit}
+                        onDelete={deleteHabit}
+                        onEdit={openEditModal}
+                        onTogglePause={togglePauseHabit}
+                        onToggleSkip={toggleSkipHabit}
+                        dayLabels={dayLabels}
+                        disabled={hasPendingChanges}
+                      />
+                    ))}
+                  </>
+                )}
               </SortableContext>
             )}
             {hiddenTradingCount > 0 && !loading && (

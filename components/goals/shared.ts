@@ -28,13 +28,15 @@ export const categoryLabels: Record<Category, string> = {
 };
 
 export const categoryDescriptions: Record<Category, string> = {
-  yearly: 'Long-term ambitions',
-  weekly: 'This week’s targets',
+  yearly: 'The outcomes this year is for — each with its milestones',
+  weekly: 'This week’s work, each tied to a yearly goal',
   daily: 'Daily habits & tasks',
   collaborative: 'Tasks you hand off to Claude agents',
 };
 
-export const CATEGORY_ORDER: Category[] = ['daily', 'weekly', 'yearly', 'collaborative'];
+/** Categories shown in the UI. 'daily' is retired: anything doable in a day is a Habit, not a Goal.
+ *  Legacy daily records are folded into weekly by the API at read time. */
+export const CATEGORY_ORDER: Category[] = ['weekly', 'yearly', 'collaborative'];
 export const PHASE_ORDER: Phase[] = ['not-started', 'in-progress', 'achieved'];
 
 export const priorityMeta: Record<Priority, { label: string; color: string }> = {
@@ -170,6 +172,16 @@ export function matchesSearch(goal: Goal, query: string): boolean {
 
 export function allGoals(goals: GoalsData): Goal[] {
   return [...goals.daily, ...goals.weekly, ...goals.yearly, ...goals.collaborative];
+}
+
+/** Weekly goals that feed the given yearly goal. */
+export function childrenOf(goals: GoalsData, yearlyId: string): Goal[] {
+  return sortGoals(goals.weekly.filter((g) => g.parentId === yearlyId));
+}
+
+/** The yearly goal a weekly goal feeds, if linked. */
+export function parentOf(goals: GoalsData, goal: Goal): Goal | undefined {
+  return goal.parentId ? goals.yearly.find((y) => y.id === goal.parentId) : undefined;
 }
 
 /** Monday (YYYY-MM-DD) of the current EST week. */

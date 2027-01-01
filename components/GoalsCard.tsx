@@ -19,7 +19,7 @@ const VIEWS: { id: View; label: string; icon: typeof LayoutGrid }[] = [
   { id: 'insights', label: 'Insights', icon: BarChart3 },
 ];
 
-const FILTERS: GoalFilter[] = ['all', 'daily', 'weekly', 'yearly', 'collaborative'];
+const FILTERS: GoalFilter[] = ['all', 'weekly', 'yearly', 'collaborative'];
 const EMPTY: GoalsData = { yearly: [], weekly: [], daily: [], collaborative: [] };
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 const clone = (g: GoalsData): GoalsData => JSON.parse(JSON.stringify(g));
@@ -36,7 +36,7 @@ export default function GoalsCard() {
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  const [editState, setEditState] = useState<{ mode: 'create' | 'edit'; goal?: Goal; category?: Category } | null>(null);
+  const [editState, setEditState] = useState<{ mode: 'create' | 'edit'; goal?: Goal; category?: Category; parentId?: string } | null>(null);
   const [agentGoalId, setAgentGoalId] = useState<string | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<Goal | null>(null);
   const [toast, setToast] = useState<(ToastState & { deletedGoal?: Goal }) | null>(null);
@@ -145,6 +145,8 @@ export default function GoalsCard() {
               dueDate: value.dueDate ?? '',
               priority: value.priority ?? null,
               recurrence: value.recurrence,
+              target: value.target ?? null,
+              ...(editing.category === 'weekly' ? { parentId: value.parentId ?? null } : {}),
             }),
           })
         : await fetch('/api/goals', {
@@ -157,6 +159,8 @@ export default function GoalsCard() {
               dueDate: value.dueDate,
               priority: value.priority,
               recurrence: value.recurrence,
+              target: value.target ?? undefined,
+              parentId: value.category === 'weekly' ? value.parentId ?? undefined : undefined,
             }),
           });
       if (res.ok) {
@@ -390,8 +394,8 @@ export default function GoalsCard() {
     );
   }
 
-  const openCreate = (category?: Category) =>
-    setEditState({ mode: 'create', category: category ?? (filter === 'all' ? 'daily' : filter) });
+  const openCreate = (category?: Category, parentId?: string) =>
+    setEditState({ mode: 'create', category: category ?? (filter === 'all' ? 'weekly' : filter), parentId });
 
   return (
     <div className="card animate-fade-up">
@@ -456,6 +460,7 @@ export default function GoalsCard() {
             expandedId={expandedId}
             onToggleExpand={toggleExpand}
             onAdd={openCreate}
+            onRevealGoal={revealGoal}
             onEdit={(g) => setEditState({ mode: 'edit', goal: g })}
             onAdvance={advance}
             onRevert={revert}
@@ -479,7 +484,9 @@ export default function GoalsCard() {
         <GoalEditModal
           mode={editState.mode}
           goal={editState.goal}
-          defaultCategory={editState.category ?? 'daily'}
+          defaultCategory={editState.category ?? 'weekly'}
+          defaultParentId={editState.parentId}
+          yearlyGoals={goals.yearly}
           onClose={() => setEditState(null)}
           onSubmit={handleEditSubmit}
           onOpenMilestones={(g) => {

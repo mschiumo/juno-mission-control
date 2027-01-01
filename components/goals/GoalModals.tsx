@@ -20,9 +20,10 @@ import {
   Bot,
   Send,
   Target as TargetIcon,
+  Link2,
 } from 'lucide-react';
-import type { ActionItem, Category, Goal, Priority, Recurrence } from '@/lib/goals/types';
-import { categoryLabels, priorityMeta, agentStatusMeta } from './shared';
+import type { ActionItem, Category, Goal, GoalTarget, Priority, Recurrence } from '@/lib/goals/types';
+import { CATEGORY_ORDER, categoryLabels, priorityMeta, agentStatusMeta } from './shared';
 
 // ── Shared field styling ──────────────────────────────────────────────────────
 
@@ -191,12 +192,18 @@ export interface GoalFormValue {
   priority?: Priority;
   dueDate?: string;
   recurrence: Recurrence;
+  /** Weekly goals: the yearly goal this feeds (null clears). */
+  parentId?: string | null;
+  /** Numeric progress (null clears). */
+  target?: GoalTarget | null;
 }
 
 export function GoalEditModal({
   mode,
   goal,
   defaultCategory,
+  defaultParentId,
+  yearlyGoals = [],
   onClose,
   onSubmit,
   onOpenMilestones,
@@ -205,6 +212,10 @@ export function GoalEditModal({
   mode: 'create' | 'edit';
   goal?: Goal;
   defaultCategory: Category;
+  /** Pre-selects the yearly goal a new weekly goal feeds. */
+  defaultParentId?: string;
+  /** Yearly goals offered in the "Feeds" picker for weekly goals. */
+  yearlyGoals?: Goal[];
   onClose: () => void;
   onSubmit: (value: GoalFormValue) => Promise<void> | void;
   onOpenMilestones?: (goal: Goal) => void;
@@ -215,10 +226,17 @@ export function GoalEditModal({
   const [category, setCategory] = useState<Category>(goal?.category ?? defaultCategory);
   const [priority, setPriority] = useState<Priority | 'none'>(goal?.priority ?? 'none');
   const [dueDate, setDueDate] = useState(goal?.dueDate?.slice(0, 10) ?? '');
-  const [recurrence, setRecurrence] = useState<Recurrence>(goal?.recurrence ?? 'none');
+  const [recurrence, setRecurrence] = useState<Recurrence>(goal?.recurrence ?? (defaultCategory === 'weekly' && mode === 'create' ? 'weekly' : 'none'));
+  const [parentId, setParentId] = useState<string>(goal?.parentId ?? defaultParentId ?? '');
+  const [tCurrent, setTCurrent] = useState(goal?.target ? String(goal.target.current) : '');
+  const [tTarget, setTTarget] = useState(goal?.target ? String(goal.target.target) : '');
+  const [tUnit, setTUnit] = useState(goal?.target?.unit ?? '');
   const [saving, setSaving] = useState(false);
 
-  const canSave = title.trim().length > 0 && !saving;
+  const targetNum = tTarget.trim() === '' ? null : Number(tTarget);
+  const currentNum = tCurrent.trim() === '' ? 0 : Number(tCurrent);
+  const targetValid = targetNum === null || (Number.isFinite(targetNum) && targetNum > 0 && Number.isFinite(currentNum));
+  const canSave = title.trim().length > 0 && targetValid && !saving;
 
   const submit = async () => {
     if (!canSave) return;
@@ -230,6 +248,8 @@ export function GoalEditModal({
       priority: priority === 'none' ? undefined : priority,
       dueDate: dueDate || undefined,
       recurrence,
+      parentId: category === 'weekly' ? parentId || null : null,
+      target: targetNum === null ? null : { current: currentNum, target: targetNum, unit: tUnit.trim() || undefined },
     };
     try {
       await onSubmit(value);
@@ -286,11 +306,37 @@ export function GoalEditModal({
             <Segmented
               value={category}
               onChange={setCategory}
-              options={(['daily', 'weekly', 'yearly', 'collaborative'] as Category[]).map((c) => ({
+              options={CATEGORY_ORDER.map((c) => ({
                 value: c,
                 label: categoryLabels[c],
               }))}
             />
+          </div>
+        )}
+
+        {category === 'weekly' && (
+          <div>
+            <label className={labelClass} style={labelStyle}>
+              <span className="inline-flex items-center gap-1">
+                <Link2 className="w-3 h-3" /> Feeds yearly goal
+              </span>
+            </label>
+            <select
+              value={parentId}
+              onChange={(e) => setParentId(e.target.value)}
+              className={`${fieldClass} appearance-none`}
+              style={fieldBase}
+              onFocus={onFieldFocus}
+              onBlur={onFieldBlur}
+              aria-label="Yearly goal this weekly goal feeds"
+            >
+              <option value="">Not linked</option>
+              {yearlyGoals.map((y) => (
+                <option key={y.id} value={y.id}>
+                  {y.title}
+                </option>
+              ))}
+            </select>
           </div>
         )}
 
@@ -346,6 +392,52 @@ export function GoalEditModal({
               { value: 'monthly', label: 'Monthly' },
             ]}
           />
+        </div>
+
+        <div>
+          <label className={labelClass} style={labelStyle}>
+            <span className="inline-flex items-center gap-1">
+              <TargetIcon className="w-3 h-3" /> Target <span className="normal-case tracking-normal" style={{ color: 'var(--text-tertiary)' }}>(optional)</span>
+            </span>
+          </label>
+          <div className="grid grid-cols-[1fr_auto_1fr_1.2fr] items-center gap-2">
+            <input
+              type="number"
+              inputMode="decimal"
+              value={tCurrent}
+              onChange={(e) => setTCurrent(e.target.value)}
+              placeholder="Current"
+              className={fieldClass}
+              style={fieldBase}
+              onFocus={onFieldFocus}
+              onBlur={onFieldBlur}
+              aria-label="Target current value"
+            />
+            <span className="text-sm" style={{ color: 'var(--text-tertiary)' }}>/</span>
+            <input
+              type="number"
+              inputMode="decimal"
+              value={tTarget}
+              onChange={(e) => setTTarget(e.target.value)}
+              placeholder="Goal"
+              className={fieldClass}
+              style={{ ...fieldBase, ...(targetValid ? {} : { borderColor: 'var(--negative)' }) }}
+              onFocus={onFieldFocus}
+              onBlur={onFieldBlur}
+              aria-label="Target goal value"
+            />
+            <input
+              value={tUnit}
+              onChange={(e) => setTUnit(e.target.value)}
+              placeholder="unit (runs, $, words)"
+              maxLength={24}
+              className={fieldClass}
+              style={fieldBase}
+              onFocus={onFieldFocus}
+              onBlur={onFieldBlur}
+              aria-label="Target unit"
+            />
+          </div>
         </div>
 
         <div>

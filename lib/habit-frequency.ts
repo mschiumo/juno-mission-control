@@ -76,13 +76,24 @@ export function frequencyGoal(frequency: HabitFrequency | string | undefined): n
 }
 
 /**
+ * "Weekly-cadence" = the habit is due at most once per week: `weekly` (1x per
+ * Mon–Sun week) or `monthly` (1x per month). Everything else (daily, weekdays,
+ * 2x–6x per week) is a day-to-day habit that belongs in today's tally. The
+ * Habits card groups the two under a divider and keeps weekly-cadence habits
+ * out of the "done today" percentage — an undone once-a-week habit isn't a
+ * miss on any particular day.
+ */
+export function isWeeklyCadence(frequency: HabitFrequency | string | undefined): boolean {
+  return frequencyGoal(frequency) <= 1;
+}
+
+/**
  * A skip on a once-per-period habit (weekly / monthly) skips the rest of its
  * period: it carries forward from the skipped day through Sunday or month-end
  * (until the habit is completed). Every other cadence skips a single day.
  */
 export function skipCoversPeriod(frequency: HabitFrequency | string | undefined): boolean {
-  const f = normalizeFrequency(frequency);
-  return f === 'weekly' || f === 'monthly';
+  return isWeeklyCadence(frequency);
 }
 
 /** Short chip text, e.g. "5x/wk" · "Weekly" · "Monthly". */
