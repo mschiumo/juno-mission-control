@@ -30,8 +30,10 @@ import {
   Plus,
   StickyNote,
   Maximize2,
+  Download,
+  FileText,
 } from 'lucide-react';
-import { type VisionPhoto, VISION_CAPTION_MAX, NOTE_W, NOTE_H } from '@/lib/goals/vision-board';
+import { type VisionPhoto, type VisionScale, VISION_CAPTION_MAX, VISION_SCALES, NOTE_W, NOTE_H } from '@/lib/goals/vision-board';
 import { ConfirmDialog } from './GoalModals';
 
 // ── Layout ───────────────────────────────────────────────────────────────────
@@ -51,6 +53,14 @@ interface Placed {
   w: number;
   h: number;
 }
+/** One slot in a row: a single tile, or two small tiles stacked on top of each other. */
+type PlacedItem = Placed[];
+
+/** Size preference → how tall a row wants to be when this tile is in it. */
+const SCALE_MULT: Record<VisionScale, number> = { s: 0.7, m: 1, l: 1.55 };
+function scaleOf(p: VisionPhoto): VisionScale {
+  return p.scale ?? 'm';
+}
 
 /** width ÷ height */
 function ratioOf(p: VisionPhoto, dims: Dims): number {
@@ -64,37 +74,110 @@ function rowTarget(rowIndex: number, width: number): number {
   return ROW_HEIGHTS[rowIndex % ROW_HEIGHTS.length] * scale;
 }
 
-/** Narrow containers cap tiles per row, otherwise a portrait beside two landscapes shrinks to a sliver. */
+/** Narrow containers cap slots per row, otherwise a portrait beside two landscapes shrinks to a sliver. */
 function maxPerRow(width: number): number {
   return width < 560 ? 2 : width < 900 ? 3 : 8;
 }
 
-function layoutRows(photos: VisionPhoto[], width: number, dims: Dims, justifyAll = false, targetScale = 1): Placed[][] {
+/** A row slot before sizing: `q` is its width per unit of row height (minus `g`, the gap inside a stack). */
+interface Slot {
+  photos: VisionPhoto[];
+  /** Each photo's own width ÷ height, parallel to `photos`. */
+  ratios: number[];
+  q: number;
+  g: number;
+  mult: number;
+}
+
+/** Group photos into row slots: two adjacent small tiles share one slot, stacked. */
+function toSlots(photos: VisionPhoto[], dims: Dims): Slot[] {
+  const slots: Slot[] = [];
+  for (let i = 0; i < photos.length; i++) {
+    const p = photos[i];
+    const next = photos[i + 1];
+    if (scaleOf(p) === 's' && next && scaleOf(next) === 's') {
+      const r1 = ratioOf(p, dims);
+      const r2 = ratioOf(next, dims);
+      // Both tiles share a width w: h1 = w/r1, h2 = w/r2, h1 + h2 + GAP = rowH.
+      slots.push({ photos: [p, next], ratios: [r1, r2], q: 1 / (1 / r1 + 1 / r2), g: GAP, mult: 1 });
+      i++;
+    } else {
+      const r = ratioOf(p, dims);
+      slots.push({ photos: [p], ratios: [r], q: r, g: 0, mult: SCALE_MULT[scaleOf(p)] });
+    }
+  }
+  return slots;
+}
+
+/** Height of a row whose slots have width Σ q·(h − g) + gaps = width. */
+function rowHeightFor(slots: Slot[], width: number): number {
+  const gaps = GAP * (slots.length - 1);
+  const sumQ = slots.reduce((a, sl) => a + sl.q, 0);
+  const sumQG = slots.reduce((a, sl) => a + sl.q * sl.g, 0);
+  return (width - gaps + sumQG) / sumQ;
+}
+
+function rowWidthAt(slots: Slot[], h: number): number {
+  return slots.reduce((a, sl) => a + sl.q * (h - sl.g), 0) + GAP * (slots.length - 1);
+}
+
+function placeRow(slots: Slot[], h: number, width: number): PlacedItem[] {
+  // Every tile in a slot shares the slot's width; stacked tiles get their own
+  // height from their own ratio, so nothing is cropped or distorted.
+  const row: PlacedItem[] = slots.map((sl) => {
+    const w = sl.q * (h - sl.g);
+    return sl.photos.map((photo, i) => ({ photo, w, h: sl.photos.length === 1 ? h : w / sl.ratios[i] }));
+  });
+  // Absorb float drift into the last slot so the row spans exactly `width`.
+  const used = row.slice(0, -1).reduce((acc, item) => acc + item[0].w, 0) + GAP * (row.length - 1);
+  const last = row[row.length - 1];
+  if (last && used + last[0].w > width - 0.5) {
+    const w = Math.max(24, width - used);
+    for (const t of last) {
+      t.h = t.h * (w / t.w);
+      t.w = w;
+    }
+  }
+  return row;
+}
+
+function rowHeight(row: PlacedItem[]): number {
+  return row.reduce((m, item) => Math.max(m, item.reduce((a, t) => a + t.h, 0) + GAP * (item.length - 1)), 0);
+}
+
+function layoutRows(photos: VisionPhoto[], width: number, dims: Dims, justifyAll = false, targetScale = 1): PlacedItem[][] {
   if (width <= 0 || photos.length === 0) return [];
-  const rows: Placed[][] = [];
-  let cur: VisionPhoto[] = [];
-  let sum = 0;
+  const slots = toSlots(photos, dims);
+  const rows: PlacedItem[][] = [];
+  let cur: Slot[] = [];
+  let mult = 0;
   const flush = (h: number) => {
-    const gaps = GAP * (cur.length - 1);
-    const row: Placed[] = cur.map((p) => ({ photo: p, w: ratioOf(p, dims) * h, h }));
-    // Absorb float drift into the last tile so the row spans exactly `width`.
-    const used = row.slice(0, -1).reduce((a, t) => a + t.w, 0) + gaps;
-    if (row.length && used + row[row.length - 1].w > width - 0.5) row[row.length - 1].w = Math.max(24, width - used);
-    rows.push(row);
+    rows.push(placeRow(cur, h, width));
     cur = [];
-    sum = 0;
+    mult = 0;
   };
-  for (const p of photos) {
-    cur.push(p);
-    sum += ratioOf(p, dims);
-    const target = rowTarget(rows.length, width) * targetScale;
-    if (sum * target + GAP * (cur.length - 1) >= width || cur.length >= maxPerRow(width)) {
-      flush((width - GAP * (cur.length - 1)) / sum);
+  const narrow = width < 900;
+  for (let i = 0; i < slots.length; i++) {
+    const sl = slots[i];
+    const nextIsLast = i === slots.length - 2;
+    // A large tile opens a fresh row when the current one already holds a
+    // couple of slots, so it isn't squeezed in at the end of a full row; and
+    // a row holding a large tile takes fewer slots, so it really is taller.
+    if (sl.mult > 1 && cur.length >= 2 && rowWidthAt(cur, rowTarget(rows.length, width) * targetScale * mult) >= width * 0.6) {
+      flush(rowHeightFor(cur, width));
+    }
+    cur.push(sl);
+    mult = Math.max(mult, sl.mult);
+    const target = rowTarget(rows.length, width) * targetScale * mult;
+    const cap = mult > 1 ? (narrow ? 2 : 3) : maxPerRow(width);
+    // Don't let the slot cap strand the final tile alone on its own row.
+    if (rowWidthAt(cur, target) >= width || (cur.length >= cap && !nextIsLast)) {
+      flush(rowHeightFor(cur, width));
     }
   }
   if (cur.length) {
-    const target = rowTarget(rows.length, width) * targetScale;
-    const full = (width - GAP * (cur.length - 1)) / sum;
+    const target = rowTarget(rows.length, width) * targetScale * mult;
+    const full = rowHeightFor(cur, width);
     // A sparse last row is justified only if that doesn't blow it up — except
     // in the full-board view, where every row must span so the board reads
     // as one image.
@@ -217,9 +300,200 @@ function NoteFace({ photo, w, h }: { photo: VisionPhoto; w: number; h: number })
   );
 }
 
+// ── Export: draw the laid-out board to a canvas → JPEG → (optionally) PDF ───
+
+const EXPORT_SCALE = 2; // canvas pixels per layout pixel
+
+function cssVar(name: string, fallback: string): string {
+  if (typeof window === 'undefined') return fallback;
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
+}
+
+function loadImage(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    // Same-origin (public files, /api/vision-board/image) draw directly; external links
+    // need CORS headers from their host — without them the canvas would be tainted.
+    if (!src.startsWith('/') && !src.startsWith(window.location.origin)) img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let cur = '';
+  for (const word of words) {
+    const trial = cur ? `${cur} ${word}` : word;
+    if (ctx.measureText(trial).width <= maxWidth || !cur) cur = trial;
+    else {
+      lines.push(cur);
+      cur = word;
+    }
+    if (lines.length === maxLines) break;
+  }
+  if (lines.length < maxLines && cur) lines.push(cur);
+  if (lines.length === maxLines && (cur || words.join(' ').length > lines.join(' ').length)) {
+    let last = lines[maxLines - 1];
+    while (last.length > 1 && ctx.measureText(`${last}…`).width > maxWidth) last = last.slice(0, -1);
+    if (lines.join(' ') !== words.join(' ')) lines[maxLines - 1] = `${last}…`;
+  }
+  return lines;
+}
+
+function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawSticker(ctx: CanvasRenderingContext2D, id: string, text: string, x: number, y: number, tileW: number, tileH: number) {
+  const k = hash(id);
+  const corner = k % 3;
+  const tilt = (((k % 7) - 3) * 0.8 * Math.PI) / 180;
+  const font = Math.max(9, Math.min(14, Math.min(tileH * 0.065, tileW * 0.075)));
+  const narrow = tileW < 190;
+  const maxW = Math.max(60, tileW * (narrow ? 0.88 : 0.7));
+  ctx.font = `600 ${font}px Georgia, "Times New Roman", serif`;
+  const padX = font * 0.6;
+  const padY = font * 0.3;
+  const lines = wrapLines(ctx, text, maxW - padX * 2, narrow ? 1 : 2);
+  const textW = Math.max(...lines.map((l) => ctx.measureText(l).width));
+  const w = textW + padX * 2;
+  const h = lines.length * font * 1.25 + padY * 2;
+  const ox = corner === 0 ? x + 6 : x + tileW - 6 - w;
+  const oy = corner === 1 ? y + 6 : y + tileH - 6 - h;
+  ctx.save();
+  ctx.translate(ox + w / 2, oy + h / 2);
+  ctx.rotate(tilt);
+  ctx.shadowColor = 'rgba(0,0,0,0.35)';
+  ctx.shadowBlur = 6;
+  ctx.shadowOffsetY = 2;
+  ctx.fillStyle = PAPER[k % PAPER.length];
+  roundRectPath(ctx, -w / 2, -h / 2, w, h, 2);
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.fillStyle = '#17191c';
+  ctx.textBaseline = 'top';
+  lines.forEach((l, i) => ctx.fillText(l, -w / 2 + padX, -h / 2 + padY + i * font * 1.25));
+  ctx.restore();
+}
+
+function drawNote(ctx: CanvasRenderingContext2D, photo: VisionPhoto, x: number, y: number, w: number, h: number) {
+  const k = hash(photo.id);
+  const serif = k % 2 === 1;
+  const text = serif ? photo.caption ?? '' : (photo.caption ?? '').toUpperCase();
+  const font = Math.max(11, Math.min(30, h * 0.13 - Math.max(0, (photo.caption?.length ?? 0) - 24) * 0.25));
+  ctx.font = serif ? `600 ${font}px Georgia, "Times New Roman", serif` : `800 ${font}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  const lines = wrapLines(ctx, text, w - w * 0.16, 6);
+  const lh = font * 1.2;
+  ctx.fillStyle = '#17191c';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const top = y + h / 2 - ((lines.length - 1) * lh) / 2;
+  lines.forEach((l, i) => ctx.fillText(l, x + w / 2, top + i * lh));
+  ctx.textAlign = 'start';
+}
+
+async function renderBoardJpeg(rows: PlacedItem[][], W: number, H: number): Promise<{ blob: Blob; w: number; h: number; skipped: number }> {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(W * EXPORT_SCALE);
+  canvas.height = Math.round(H * EXPORT_SCALE);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas unavailable');
+  ctx.scale(EXPORT_SCALE, EXPORT_SCALE);
+  ctx.fillStyle = cssVar('--surface-2', '#14171c');
+  ctx.fillRect(0, 0, W, H);
+
+  const tiles: { t: Placed; x: number; y: number }[] = [];
+  let y = 0;
+  for (const row of rows) {
+    let x = 0;
+    for (const item of row) {
+      let yy = y;
+      for (const t of item) {
+        tiles.push({ t, x, y: yy });
+        yy += t.h + GAP;
+      }
+      x += item[0].w + GAP;
+    }
+    y += rowHeight(row) + GAP;
+  }
+  const images = await Promise.all(tiles.map(({ t }) => (t.photo.kind === 'note' || !t.photo.src ? Promise.resolve(null) : loadImage(t.photo.src))));
+  let skipped = 0;
+  tiles.forEach(({ t, x, y: ty }, i) => {
+    const { photo, w, h } = t;
+    ctx.save();
+    roundRectPath(ctx, x, ty, w, h, 3);
+    ctx.clip();
+    if (photo.kind === 'note') {
+      ctx.fillStyle = PAPER[hash(photo.id) % PAPER.length];
+      ctx.fillRect(x, ty, w, h);
+      drawNote(ctx, photo, x, ty, w, h);
+    } else {
+      const img = images[i];
+      if (img) ctx.drawImage(img, x, ty, w, h);
+      else {
+        skipped++;
+        ctx.fillStyle = cssVar('--surface-3', '#1d2127');
+        ctx.fillRect(x, ty, w, h);
+      }
+      if (photo.caption) drawSticker(ctx, photo.id, photo.caption, x, ty, w, h);
+    }
+    ctx.restore();
+  });
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+  if (!blob) throw new Error('Could not encode the image');
+  return { blob, w: canvas.width, h: canvas.height, skipped };
+}
+
+/** Wrap a JPEG in a one-page PDF (DCTDecode image XObject) — no library needed. */
+function jpegToPdf(jpeg: ArrayBuffer, pxW: number, pxH: number): Blob {
+  const ptW = pxW / EXPORT_SCALE;
+  const ptH = pxH / EXPORT_SCALE;
+  const enc = new TextEncoder();
+  const parts: Uint8Array[] = [];
+  const offsets: number[] = [];
+  let length = 0;
+  const push = (chunk: Uint8Array | string) => {
+    const bytes = typeof chunk === 'string' ? enc.encode(chunk) : chunk;
+    parts.push(bytes);
+    length += bytes.length;
+  };
+  const obj = (n: number, body: string, stream?: Uint8Array) => {
+    offsets[n] = length;
+    push(`${n} 0 obj\n${body}\n`);
+    if (stream) {
+      push('stream\n');
+      push(stream);
+      push('\nendstream\n');
+    }
+    push('endobj\n');
+  };
+  push('%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n');
+  obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  obj(2, '<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${ptW.toFixed(2)} ${ptH.toFixed(2)}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`);
+  const img = new Uint8Array(jpeg);
+  obj(4, `<< /Type /XObject /Subtype /Image /Width ${pxW} /Height ${pxH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.length} >>`, img);
+  const content = enc.encode(`q ${ptW.toFixed(2)} 0 0 ${ptH.toFixed(2)} 0 0 cm /Im0 Do Q`);
+  obj(5, `<< /Length ${content.length} >>`, content);
+  const xref = length;
+  push(`xref\n0 6\n0000000000 65535 f \n${[1, 2, 3, 4, 5].map((n) => `${String(offsets[n]).padStart(10, '0')} 00000 n \n`).join('')}`);
+  push(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts as BlobPart[], { type: 'application/pdf' });
+}
+
 // ── Full-board modal: the whole collage as one image, scaled to fit ─────────
 
-function BoardModal({ photos, dims, onClose, onOpenPhoto }: { photos: VisionPhoto[]; dims: Dims; onClose: () => void; onOpenPhoto: (photo: VisionPhoto) => void }) {
+function BoardModal({ photos, dims, onClose, onOpenPhoto, onExportNote }: { photos: VisionPhoto[]; dims: Dims; onClose: () => void; onOpenPhoto: (photo: VisionPhoto) => void; onExportNote?: (msg: string) => void }) {
   const [vp, setVp] = useState(() => ({ w: typeof window === 'undefined' ? 1200 : window.innerWidth, h: typeof window === 'undefined' ? 800 : window.innerHeight }));
   useEffect(() => {
     const onResize = () => setVp({ w: window.innerWidth, h: window.innerHeight });
@@ -235,17 +509,19 @@ function BoardModal({ photos, dims, onClose, onOpenPhoto }: { photos: VisionPhot
   const availW = vp.w - 32;
   const availH = vp.h - 128;
   const rows = useMemo(() => {
-    let best: Placed[][] = [];
+    let best: PlacedItem[][] = [];
     let bestScore = -Infinity;
     for (let k = 0.6; k <= 1.6; k += 0.05) {
       const r = layoutRows(photos, W, dims, true, k);
       if (!r.length) return r;
-      const h = r.reduce((acc, row) => acc + row[0].h, 0) + GAP * (r.length - 1);
+      const h = r.reduce((acc, row) => acc + rowHeight(row), 0) + GAP * (r.length - 1);
       const sc = Math.min(availW / W, availH / h);
       const covered = (W * sc * h * sc) / (availW * availH);
       const last = r[r.length - 1];
-      const balance = Math.abs(Math.log(last[0].h / (rowTarget(r.length - 1, W) * k)));
-      const score = covered - 0.08 * balance;
+      const balance = Math.abs(Math.log(rowHeight(last) / (rowTarget(r.length - 1, W) * k)));
+      // A lone tile on the last row gets stretched across the whole width — avoid that where any other k can.
+      const lonely = last.length === 1 && r.length > 1 ? 0.35 : 0;
+      const score = covered - 0.2 * balance - lonely;
       if (score > bestScore) {
         bestScore = score;
         best = r;
@@ -253,8 +529,30 @@ function BoardModal({ photos, dims, onClose, onOpenPhoto }: { photos: VisionPhot
     }
     return best;
   }, [photos, W, dims, availW, availH]);
-  const H = rows.reduce((a, r) => a + (r[0]?.h ?? 0), 0) + GAP * Math.max(0, rows.length - 1);
+  const H = rows.reduce((a, r) => a + rowHeight(r), 0) + GAP * Math.max(0, rows.length - 1);
   const scale = Math.min(availW / W, availH / Math.max(1, H), 1.5);
+  const [exporting, setExporting] = useState<'jpg' | 'pdf' | null>(null);
+  const download = async (kind: 'jpg' | 'pdf') => {
+    if (exporting) return;
+    setExporting(kind);
+    try {
+      const jpeg = await renderBoardJpeg(rows, W, H);
+      const blob = kind === 'jpg' ? jpeg.blob : jpegToPdf(await jpeg.blob.arrayBuffer(), jpeg.w, jpeg.h);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `vision-board-${new Date().toISOString().slice(0, 10)}.${kind}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      if (jpeg.skipped) onExportNote?.(`${jpeg.skipped} linked photo${jpeg.skipped > 1 ? 's' : ''} couldn't be drawn (its site blocks downloads) — shown as a blank tile`);
+    } catch (e) {
+      onExportNote?.(e instanceof Error ? e.message : 'Export failed');
+    } finally {
+      setExporting(null);
+    }
+  };
 
   return createPortal(
     <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 animate-backdrop-in" onClick={onClose}>
@@ -269,35 +567,59 @@ function BoardModal({ photos, dims, onClose, onOpenPhoto }: { photos: VisionPhot
               {photos.length} tile{photos.length !== 1 ? 's' : ''} · click a photo to zoom · Esc to close
             </p>
           </div>
-          <button onClick={onClose} className="p-2 rounded-lg flex-shrink-0" style={{ color: '#fff', background: 'rgba(255,255,255,0.08)' }} title="Close">
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <button
+              onClick={() => download('jpg')}
+              disabled={!!exporting}
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium"
+              style={{ color: '#fff', background: 'rgba(255,255,255,0.08)', opacity: exporting ? 0.6 : 1 }}
+              title="Download the board as a JPG"
+            >
+              {exporting === 'jpg' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} JPG
+            </button>
+            <button
+              onClick={() => download('pdf')}
+              disabled={!!exporting}
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium"
+              style={{ color: '#fff', background: 'rgba(255,255,255,0.08)', opacity: exporting ? 0.6 : 1 }}
+              title="Download the board as a PDF"
+            >
+              {exporting === 'pdf' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />} PDF
+            </button>
+            <button onClick={onClose} className="p-2 rounded-lg" style={{ color: '#fff', background: 'rgba(255,255,255,0.08)' }} title="Close">
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
         <div style={{ width: W * scale, height: H * scale, overflow: 'hidden', borderRadius: 12, boxShadow: '0 40px 120px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.08)' }}>
           <div className="flex flex-col" style={{ width: W, height: H, gap: GAP, transform: `scale(${scale})`, transformOrigin: 'top left', background: 'var(--surface-2)' }}>
             {rows.map((row, ri) => (
               <div key={ri} className="flex" style={{ gap: GAP }}>
-                {row.map(({ photo, w, h }) => {
-                  const isNote = photo.kind === 'note';
-                  return (
-                    <div
-                      key={photo.id}
-                      onClick={() => {
-                        if (!isNote) onOpenPhoto(photo);
-                      }}
-                      className={`relative flex-none overflow-hidden ${isNote ? '' : 'cursor-zoom-in'}`}
-                      style={{ width: w, height: h, borderRadius: 3, background: isNote ? PAPER[hash(photo.id) % PAPER.length] : 'var(--surface-3)' }}
-                    >
-                      {isNote ? (
-                        <NoteFace photo={photo} w={w} h={h} />
-                      ) : (
-                        /* eslint-disable-next-line @next/next/no-img-element */
-                        <img src={photo.src} alt={photo.caption ?? ''} draggable={false} className="block w-full h-full" style={{ objectFit: 'fill' }} />
-                      )}
-                      {!isNote && photo.caption && <Sticker id={photo.id} text={photo.caption} tileW={w} tileH={h} interactive={false} />}
-                    </div>
-                  );
-                })}
+                {row.map((item) => (
+                  <div key={item[0].photo.id} className="flex flex-col flex-none" style={{ gap: GAP }}>
+                    {item.map(({ photo, w, h }) => {
+                      const isNote = photo.kind === 'note';
+                      return (
+                        <div
+                          key={photo.id}
+                          onClick={() => {
+                            if (!isNote) onOpenPhoto(photo);
+                          }}
+                          className={`relative flex-none overflow-hidden ${isNote ? '' : 'cursor-zoom-in'}`}
+                          style={{ width: w, height: h, borderRadius: 3, background: isNote ? PAPER[hash(photo.id) % PAPER.length] : 'var(--surface-3)' }}
+                        >
+                          {isNote ? (
+                            <NoteFace photo={photo} w={w} h={h} />
+                          ) : (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img src={photo.src} alt={photo.caption ?? ''} draggable={false} className="block w-full h-full" style={{ objectFit: 'fill' }} />
+                          )}
+                          {!isNote && photo.caption && <Sticker id={photo.id} text={photo.caption} tileW={w} tileH={h} interactive={false} />}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
               </div>
             ))}
           </div>
@@ -322,9 +644,10 @@ interface TileProps {
   /** False right after a drop, so the click that can follow a drag doesn't open the lightbox. */
   canOpen: () => boolean;
   onMeasure: (photo: VisionPhoto, w: number, h: number) => void;
+  onScale: (photo: VisionPhoto, scale: VisionScale) => void;
 }
 
-function Tile({ placed, editing, isOver, captionEdit, setCaptionEdit, onSaveCaption, onRemove, onOpen, canOpen, onMeasure }: TileProps) {
+function Tile({ placed, editing, isOver, captionEdit, setCaptionEdit, onSaveCaption, onRemove, onOpen, canOpen, onMeasure, onScale }: TileProps) {
   const { photo, w, h } = placed;
   const { attributes, listeners, setNodeRef: setDragRef, isDragging } = useDraggable({ id: photo.id });
   const { setNodeRef: setDropRef } = useDroppable({ id: photo.id });
@@ -397,19 +720,39 @@ function Tile({ placed, editing, isOver, captionEdit, setCaptionEdit, onSaveCapt
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
-          {isNote && !isCaptionEditing && (
-            <button
-              {...stopDnd}
-              onClick={(e) => {
-                e.stopPropagation();
-                startEdit();
-              }}
-              className="pointer-events-auto absolute p-1 rounded-md"
-              style={{ top: 6, right: 6, background: 'rgba(5,7,9,0.7)', color: '#fff' }}
-              title="Edit note"
-            >
-              <Pencil className="w-3.5 h-3.5" />
-            </button>
+          {!isCaptionEditing && (
+            <div className="pointer-events-auto absolute flex items-center gap-1" style={{ top: 6, right: 6 }} {...stopDnd} onClick={(e) => e.stopPropagation()}>
+              {/* Size picker: S / M / L */}
+              <div className="flex items-center rounded-md overflow-hidden" style={{ background: 'rgba(5,7,9,0.7)', border: '1px solid rgba(255,255,255,0.12)' }} title="Tile size">
+                {VISION_SCALES.map((sc) => {
+                  const active = scaleOf(photo) === sc;
+                  return (
+                    <button
+                      key={sc}
+                      onClick={() => {
+                        if (!active) onScale(photo, sc);
+                      }}
+                      className="text-[10px] font-semibold uppercase leading-none"
+                      style={{ padding: '4px 5px', color: active ? '#fff' : 'rgba(255,255,255,0.55)', background: active ? 'var(--accent)' : 'transparent' }}
+                      aria-pressed={active}
+                      title={sc === 's' ? 'Small' : sc === 'm' ? 'Medium' : 'Large'}
+                    >
+                      {sc}
+                    </button>
+                  );
+                })}
+              </div>
+              {isNote && (
+                <button
+                  onClick={startEdit}
+                  className="p-1 rounded-md"
+                  style={{ background: 'rgba(5,7,9,0.7)', color: '#fff' }}
+                  title="Edit note"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           )}
           {isCaptionEditing && (
             <div className="pointer-events-auto absolute inset-x-2 bottom-2 flex items-center gap-1" {...stopDnd} onClick={(e) => e.stopPropagation()}>
@@ -465,7 +808,7 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
   const rows = useMemo(() => layoutRows(photos, width, dims), [photos, width, dims]);
   const placedById = useMemo(() => {
     const m = new Map<string, Placed>();
-    rows.forEach((r) => r.forEach((t) => m.set(t.photo.id, t)));
+    rows.forEach((r) => r.forEach((item) => item.forEach((t) => m.set(t.photo.id, t))));
     return m;
   }, [rows]);
   const gallery = photos.filter((p) => p.kind !== 'note'); // lightbox walks photos only
@@ -536,7 +879,7 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
     }
   };
 
-  const patchPhoto = async (id: string, patch: { caption?: string; w?: number; h?: number }, silent = false) => {
+  const patchPhoto = async (id: string, patch: { caption?: string; w?: number; h?: number; scale?: VisionScale }, silent = false) => {
     const snapshot = photos;
     setPhotos((ps) =>
       ps.map((p) => (p.id === id ? { ...p, ...patch, caption: patch.caption === '' ? undefined : patch.caption ?? p.caption } : p)),
@@ -795,20 +1138,25 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
               <div className="flex flex-col" style={{ gap: GAP }}>
                 {rows.map((row, ri) => (
                   <div key={ri} className="flex" style={{ gap: GAP }}>
-                    {row.map((t) => (
-                      <Tile
-                        key={t.photo.id}
-                        placed={t}
-                        editing={editing}
-                        isOver={overId === t.photo.id && activeId !== t.photo.id}
-                        captionEdit={captionEdit}
-                        setCaptionEdit={setCaptionEdit}
-                        onSaveCaption={saveCaption}
-                        onRemove={setDeleteTarget}
-                        onOpen={() => setBoardOpen(true)}
-                        canOpen={() => Date.now() - dragEndedAt.current > 250}
-                        onMeasure={onMeasure}
-                      />
+                    {row.map((item) => (
+                      <div key={item[0].photo.id} className="flex flex-col flex-none" style={{ gap: GAP }}>
+                        {item.map((t) => (
+                          <Tile
+                            key={t.photo.id}
+                            placed={t}
+                            editing={editing}
+                            isOver={overId === t.photo.id && activeId !== t.photo.id}
+                            captionEdit={captionEdit}
+                            setCaptionEdit={setCaptionEdit}
+                            onSaveCaption={saveCaption}
+                            onRemove={setDeleteTarget}
+                            onOpen={() => setBoardOpen(true)}
+                            canOpen={() => Date.now() - dragEndedAt.current > 250}
+                            onMeasure={onMeasure}
+                            onScale={(p, sc) => patchPhoto(p.id, { scale: sc })}
+                          />
+                        ))}
+                      </div>
                     ))}
                   </div>
                 ))}
@@ -848,7 +1196,7 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
       </div>
 
       {/* Whole board, scaled to fit */}
-      {boardOpen && <BoardModal photos={photos} dims={dims} onClose={() => setBoardOpen(false)} onOpenPhoto={(p) => setLightbox(gallery.findIndex((x) => x.id === p.id))} />}
+      {boardOpen && <BoardModal photos={photos} dims={dims} onClose={() => setBoardOpen(false)} onOpenPhoto={(p) => setLightbox(gallery.findIndex((x) => x.id === p.id))} onExportNote={(m) => showToast(m, 'error')} />}
 
       {/* Lightbox (sits above the board modal) */}
       {lightbox !== null &&
