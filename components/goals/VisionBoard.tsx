@@ -1,7 +1,21 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import {
+  DndContext,
+  DragOverlay,
+  MouseSensor,
+  TouchSensor,
+  closestCenter,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core';
+import { arrayMove } from '@dnd-kit/sortable';
 import {
   ImagePlus,
   Link2,
@@ -15,32 +29,42 @@ import {
   Loader2,
   Sparkles,
   Plus,
+  Move,
 } from 'lucide-react';
-import {
-  type TileSize,
-  type VisionPhoto,
-  TILE_SIZES,
-  TILE_SIZE_LABEL,
-  VISION_CAPTION_MAX,
-} from '@/lib/goals/vision-board';
+import { type VisionPhoto, VISION_CAPTION_MAX } from '@/lib/goals/vision-board';
 import { ConfirmDialog } from './GoalModals';
 
 // ── Layout ───────────────────────────────────────────────────────────────────
-// A dense 2-col (mobile) / 4-col (md+) grid. Spans are full static strings so
-// Tailwind can see them. `lg` widens to 3 columns on md+ only.
-const TILE_SPAN: Record<TileSize, string> = {
-  sm: 'col-span-1 row-span-1',
-  wide: 'col-span-2 row-span-1',
-  tall: 'col-span-1 row-span-2',
-  md: 'col-span-2 row-span-2',
-  lg: 'col-span-2 row-span-2 md:col-span-3',
-};
-
+// Pinterest-style masonry: N equal-width columns, each photo keeps its natural
+// aspect ratio and is placed in the currently shortest column (board order is
+// preserved left→right, top→bottom as closely as a masonry allows).
+const COL_MIN = 220; // px — target minimum column width
+const COL_MAX_COUNT = 5;
+const GAP = 12; // px
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 const MAX_EDGE = 1800;
 
+type Dims = Record<string, { w: number; h: number }>;
+
+function aspect(p: VisionPhoto, dims: Dims): number {
+  const d = dims[p.id] ?? (p.w && p.h ? { w: p.w, h: p.h } : null);
+  return d ? d.h / d.w : 1;
+}
+
+function layoutColumns(photos: VisionPhoto[], cols: number, dims: Dims): VisionPhoto[][] {
+  const heights = new Array<number>(cols).fill(0);
+  const out: VisionPhoto[][] = Array.from({ length: cols }, () => []);
+  for (const p of photos) {
+    let c = 0;
+    for (let i = 1; i < cols; i++) if (heights[i] < heights[c] - 1e-6) c = i;
+    out[c].push(p);
+    heights[c] += aspect(p, dims) + 0.06; // + gap, in column-width units
+  }
+  return out;
+}
+
 /** Downscale + re-encode a picked file in the browser so uploads stay small. */
-async function fileToDataUrl(file: File): Promise<{ dataUrl: string; size: TileSize }> {
+async function fileToDataUrl(file: File): Promise<{ dataUrl: string; w: number; h: number }> {
   const bitmap = await createImageBitmap(file).catch(() => null);
   if (!bitmap) throw new Error(`Can't read ${file.name} — try a JPG, PNG or WebP`);
   const scale = Math.min(1, MAX_EDGE / Math.max(bitmap.width, bitmap.height));
@@ -53,16 +77,164 @@ async function fileToDataUrl(file: File): Promise<{ dataUrl: string; size: TileS
   if (!ctx) throw new Error('Canvas unavailable');
   ctx.drawImage(bitmap, 0, 0, w, h);
   bitmap.close?.();
-  const ratio = h / w;
-  const size: TileSize = ratio > 1.25 ? 'tall' : ratio < 0.66 ? 'wide' : 'md';
-  return { dataUrl: canvas.toDataURL('image/jpeg', 0.86), size };
+  return { dataUrl: canvas.toDataURL('image/jpeg', 0.86), w, h };
 }
 
-function nextSize(s: TileSize): TileSize {
-  return TILE_SIZES[(TILE_SIZES.indexOf(s) + 1) % TILE_SIZES.length];
+/** Width of a container that may mount later (after loading) — callback ref + ResizeObserver. */
+function useContainerWidth() {
+  const [width, setWidth] = useState(0);
+  const roRef = useRef<ResizeObserver | null>(null);
+  const ref = useCallback((el: HTMLDivElement | null) => {
+    roRef.current?.disconnect();
+    roRef.current = null;
+    if (!el) return;
+    setWidth(el.clientWidth);
+    const ro = new ResizeObserver((entries) => {
+      for (const e of entries) setWidth(e.contentRect.width);
+    });
+    ro.observe(el);
+    roRef.current = ro;
+  }, []);
+  return { ref, width };
 }
 
-// ── Component ─────────────────────────────────────────────────────────────────
+// ── Tile ─────────────────────────────────────────────────────────────────────
+
+interface TileProps {
+  photo: VisionPhoto;
+  ratio: number;
+  editing: boolean;
+  isOver: boolean;
+  captionEdit: { id: string; value: string } | null;
+  setCaptionEdit: (v: { id: string; value: string } | null) => void;
+  onSaveCaption: (id: string, caption: string) => void;
+  onRemove: (photo: VisionPhoto) => void;
+  onOpen: (photo: VisionPhoto) => void;
+  /** False right after a drop, so the click that can follow a drag doesn't open the lightbox. */
+  canOpen: () => boolean;
+  onMeasure: (photo: VisionPhoto, w: number, h: number) => void;
+}
+
+function Tile({ photo, ratio, editing, isOver, captionEdit, setCaptionEdit, onSaveCaption, onRemove, onOpen, canOpen, onMeasure }: TileProps) {
+  const { attributes, listeners, setNodeRef: setDragRef, isDragging } = useDraggable({ id: photo.id });
+  const { setNodeRef: setDropRef } = useDroppable({ id: photo.id });
+  const setRef = (el: HTMLDivElement | null) => {
+    setDragRef(el);
+    setDropRef(el);
+  };
+  const isCaptionEditing = captionEdit?.id === photo.id;
+  const stopDnd = { onPointerDown: (e: React.PointerEvent) => e.stopPropagation(), onTouchStart: (e: React.TouchEvent) => e.stopPropagation() };
+
+  return (
+    <div
+      ref={setRef}
+      {...attributes}
+      {...listeners}
+      onClick={() => {
+        if (!editing && !isDragging && canOpen()) onOpen(photo);
+      }}
+      className={`group/tile relative rounded-2xl overflow-hidden select-none ${editing ? 'cursor-grab' : 'cursor-zoom-in'} active:cursor-grabbing`}
+      style={{
+        background: 'var(--surface-2)',
+        border: `1px solid ${isOver ? 'var(--accent)' : 'var(--border-subtle)'}`,
+        boxShadow: isOver ? '0 0 0 3px var(--accent-dim)' : undefined,
+        opacity: isDragging ? 0.25 : 1,
+        transition: 'box-shadow 120ms, border-color 120ms, opacity 120ms',
+        touchAction: 'manipulation',
+      }}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={photo.src}
+        alt={photo.caption ?? ''}
+        loading="lazy"
+        draggable={false}
+        onLoad={(e) => {
+          const img = e.currentTarget;
+          if (img.naturalWidth && img.naturalHeight) onMeasure(photo, img.naturalWidth, img.naturalHeight);
+        }}
+        className="block w-full h-auto transition-transform duration-700 ease-out group-hover/tile:scale-[1.03]"
+        style={{ aspectRatio: `${1 / ratio}` }}
+      />
+
+      {/* Caption gradient (view mode) */}
+      {photo.caption && !editing && (
+        <div
+          className="absolute inset-x-0 bottom-0 px-3 pb-2.5 pt-10 pointer-events-none"
+          style={{ background: 'linear-gradient(to top, rgba(5,7,9,0.85), rgba(5,7,9,0))' }}
+        >
+          <p className="text-[12px] sm:text-[13px] font-medium leading-snug line-clamp-2" style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>
+            {photo.caption}
+          </p>
+        </div>
+      )}
+      {!editing && (
+        <div className="absolute top-2 right-2 p-1.5 rounded-lg opacity-0 group-hover/tile:opacity-100 transition-opacity" style={{ background: 'rgba(5,7,9,0.55)', color: '#fff' }}>
+          <Maximize2 className="w-3.5 h-3.5" />
+        </div>
+      )}
+
+      {/* Edit-mode controls — pointer events stopped so they never start a drag */}
+      {editing && (
+        <div className="absolute inset-0 flex flex-col justify-between p-2 pointer-events-none">
+          <div className="flex items-start justify-between gap-1">
+            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium" style={{ background: 'rgba(5,7,9,0.7)', color: 'rgba(255,255,255,0.8)', border: '1px solid rgba(255,255,255,0.15)' }}>
+              <Move className="w-3 h-3" /> Drag
+            </span>
+            <button
+              {...stopDnd}
+              onClick={(e) => {
+                e.stopPropagation();
+                onRemove(photo);
+              }}
+              className="pointer-events-auto p-1.5 rounded-md"
+              style={{ background: 'rgba(5,7,9,0.7)', color: 'var(--negative)' }}
+              title="Remove"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {isCaptionEditing ? (
+            <div className="pointer-events-auto flex items-center gap-1" {...stopDnd} onClick={(e) => e.stopPropagation()}>
+              <input
+                autoFocus
+                value={captionEdit.value}
+                maxLength={VISION_CAPTION_MAX}
+                onChange={(e) => setCaptionEdit({ id: photo.id, value: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') onSaveCaption(photo.id, captionEdit.value.trim());
+                  if (e.key === 'Escape') setCaptionEdit(null);
+                }}
+                placeholder="Caption"
+                className="flex-1 min-w-0 px-2 py-1.5 rounded-md text-xs focus:outline-none"
+                style={{ background: 'rgba(5,7,9,0.85)', color: '#fff', border: '1px solid rgba(255,255,255,0.2)' }}
+              />
+              <button onClick={() => onSaveCaption(photo.id, captionEdit.value.trim())} className="p-1.5 rounded-md" style={{ background: 'var(--accent)', color: '#fff' }}>
+                <Check className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : (
+            <button
+              {...stopDnd}
+              onClick={(e) => {
+                e.stopPropagation();
+                setCaptionEdit({ id: photo.id, value: photo.caption ?? '' });
+              }}
+              className="pointer-events-auto flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-left"
+              style={{ background: 'rgba(5,7,9,0.78)', border: '1px solid rgba(255,255,255,0.1)', color: photo.caption ? '#fff' : 'rgba(255,255,255,0.45)' }}
+              title="Edit caption"
+            >
+              <span className="flex-1 min-w-0 truncate text-[11px]">{photo.caption ?? 'Add caption'}</span>
+              <Pencil className="w-3 h-3 flex-shrink-0" />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Board ─────────────────────────────────────────────────────────────────────
 
 interface VisionBoardProps {
   showToast: (message: string, type?: 'success' | 'error') => void;
@@ -70,6 +242,7 @@ interface VisionBoardProps {
 
 export default function VisionBoard({ showToast }: VisionBoardProps) {
   const [photos, setPhotos] = useState<VisionPhoto[]>([]);
+  const [dims, setDims] = useState<Dims>({});
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
   const [uploading, setUploading] = useState<{ done: number; total: number } | null>(null);
@@ -78,7 +251,21 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
   const [captionEdit, setCaptionEdit] = useState<{ id: string; value: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<VisionPhoto | null>(null);
   const [lightbox, setLightbox] = useState<number | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [overId, setOverId] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const measured = useRef<Set<string>>(new Set());
+  const dragEndedAt = useRef(0);
+  const { ref: gridRef, width } = useContainerWidth();
+
+  const cols = width > 0 ? Math.max(2, Math.min(COL_MAX_COUNT, Math.floor((width + GAP) / (COL_MIN + GAP)))) : 2;
+  const colWidth = width > 0 ? (width - GAP * (cols - 1)) / cols : 0;
+  const columns = useMemo(() => layoutColumns(photos, cols, dims), [photos, cols, dims]);
+
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 8 } }),
+  );
 
   const load = useCallback(async () => {
     try {
@@ -103,8 +290,8 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
     let added = 0;
     for (const file of list) {
       try {
-        const { dataUrl, size } = await fileToDataUrl(file);
-        const res = await fetch('/api/vision-board', { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ dataUrl, size }) });
+        const { dataUrl, w, h } = await fileToDataUrl(file);
+        const res = await fetch('/api/vision-board', { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ dataUrl, w, h }) });
         const data = await res.json();
         if (res.ok && data.success) {
           setPhotos(data.data.photos);
@@ -125,7 +312,7 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
     const url = linkUrl.trim();
     if (!url) return;
     try {
-      const res = await fetch('/api/vision-board', { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ url, size: 'md' }) });
+      const res = await fetch('/api/vision-board', { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ url }) });
       const data = await res.json();
       if (res.ok && data.success) {
         setPhotos(data.data.photos);
@@ -140,30 +327,42 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
     }
   };
 
-  const patchPhoto = async (id: string, patch: { caption?: string; size?: TileSize }) => {
+  const patchPhoto = async (id: string, patch: { caption?: string; w?: number; h?: number }, silent = false) => {
     const snapshot = photos;
-    setPhotos((ps) => ps.map((p) => (p.id === id ? { ...p, ...patch, caption: patch.caption === '' ? undefined : patch.caption ?? p.caption } : p)));
+    setPhotos((ps) =>
+      ps.map((p) => (p.id === id ? { ...p, ...patch, caption: patch.caption === '' ? undefined : patch.caption ?? p.caption } : p)),
+    );
     try {
       const res = await fetch('/api/vision-board', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ id, ...patch }) });
       const data = await res.json();
       if (res.ok && data.success) setPhotos(data.data.photos);
-      else {
+      else if (!silent) {
         setPhotos(snapshot);
         showToast('Failed to save', 'error');
       }
     } catch {
-      setPhotos(snapshot);
-      showToast('Failed to save', 'error');
+      if (!silent) {
+        setPhotos(snapshot);
+        showToast('Failed to save', 'error');
+      }
     }
   };
 
-  const move = async (index: number, dir: -1 | 1) => {
-    const j = index + dir;
-    if (j < 0 || j >= photos.length) return;
-    const next = [...photos];
-    [next[index], next[j]] = [next[j], next[index]];
-    const snapshot = photos;
-    setPhotos(next);
+  const saveCaption = (id: string, caption: string) => {
+    patchPhoto(id, { caption });
+    setCaptionEdit(null);
+  };
+
+  /** Record a photo's natural size once it loads (and persist it if the record lacks one). */
+  const onMeasure = (photo: VisionPhoto, w: number, h: number) => {
+    if (measured.current.has(photo.id)) return;
+    measured.current.add(photo.id);
+    if (photo.w === w && photo.h === h) return;
+    setDims((d) => ({ ...d, [photo.id]: { w, h } }));
+    if (!photo.w || !photo.h) patchPhoto(photo.id, { w, h }, true);
+  };
+
+  const persistOrder = async (next: VisionPhoto[], snapshot: VisionPhoto[]) => {
     try {
       const res = await fetch('/api/vision-board', { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify({ orderedIds: next.map((p) => p.id) }) });
       if (!res.ok) {
@@ -194,6 +393,27 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
     }
   };
 
+  // ── Drag & drop ────────────────────────────────────────────────────────────
+  const onDragStart = (e: DragStartEvent) => {
+    setActiveId(String(e.active.id));
+    setCaptionEdit(null);
+  };
+  const onDragEnd = (e: DragEndEvent) => {
+    const { active, over } = e;
+    dragEndedAt.current = Date.now();
+    setActiveId(null);
+    setOverId(null);
+    if (!over || over.id === active.id) return;
+    const from = photos.findIndex((p) => p.id === active.id);
+    const to = photos.findIndex((p) => p.id === over.id);
+    if (from < 0 || to < 0) return;
+    const snapshot = photos;
+    const next = arrayMove(photos, from, to);
+    setPhotos(next);
+    persistOrder(next, snapshot);
+  };
+  const activePhoto = activeId ? photos.find((p) => p.id === activeId) ?? null : null;
+
   // ── Lightbox keyboard ──────────────────────────────────────────────────────
   useEffect(() => {
     if (lightbox === null) return;
@@ -216,6 +436,23 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
   }
 
   const toolbarBtn = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors';
+  const addTile = (
+    <button
+      key="__add"
+      onClick={() => fileInput.current?.click()}
+      className="w-full rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-colors"
+      style={{ aspectRatio: '1 / 1', border: '1px dashed var(--border-strong)', color: 'var(--text-tertiary)', background: 'var(--surface-1)' }}
+    >
+      <Plus className="w-5 h-5" />
+      <span className="text-[11px]">Add photos</span>
+    </button>
+  );
+  // Put the add tile in the shortest column so it never dangles far below.
+  let shortestCol = 0;
+  if (editing && photos.length > 0) {
+    const heights = columns.map((col) => col.reduce((h, p) => h + aspect(p, dims) + 0.06, 0));
+    shortestCol = heights.indexOf(Math.min(...heights));
+  }
 
   return (
     <div>
@@ -226,7 +463,12 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
             <Sparkles className="w-3 h-3" /> Vision Board
           </p>
           <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
-            See it daily. Build it daily. {photos.length > 0 && <span style={{ color: 'var(--text-tertiary)' }}>· {photos.length} photo{photos.length !== 1 ? 's' : ''}</span>}
+            See it daily. Build it daily.{' '}
+            {photos.length > 0 && (
+              <span style={{ color: 'var(--text-tertiary)' }}>
+                · {photos.length} photo{photos.length !== 1 ? 's' : ''} · drag to rearrange
+              </span>
+            )}
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -300,159 +542,78 @@ export default function VisionBoard({ showToast }: VisionBoardProps) {
         </div>
       )}
 
-      {/* Collage */}
-      {photos.length === 0 ? (
-        <button
-          onClick={() => {
-            setEditing(true);
-            fileInput.current?.click();
-          }}
-          className="w-full rounded-2xl flex flex-col items-center justify-center gap-2 py-16 transition-colors"
-          style={{ border: '1px dashed var(--border-strong)', color: 'var(--text-tertiary)', background: 'var(--surface-1)' }}
-        >
-          <ImagePlus className="w-6 h-6" />
-          <span className="text-sm">Your board is empty — add the first photo</span>
-        </button>
-      ) : (
-        <div
-          className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3 auto-rows-[150px] md:auto-rows-[190px]"
-          style={{ gridAutoFlow: 'dense' }}
-        >
-          {photos.map((photo, i) => {
-            const isCaptionEditing = captionEdit?.id === photo.id;
-            return (
-              <div
-                key={photo.id}
-                className={`group/tile relative overflow-hidden rounded-2xl ${TILE_SPAN[photo.size] ?? TILE_SPAN.md} ${editing ? '' : 'cursor-zoom-in'}`}
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--border-subtle)' }}
-                onClick={() => {
-                  if (!editing) setLightbox(i);
-                }}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={photo.src}
-                  alt={photo.caption ?? ''}
-                  loading="lazy"
-                  draggable={false}
-                  className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 ease-out group-hover/tile:scale-[1.04]"
-                />
-                {/* Caption gradient (view mode) */}
-                {photo.caption && !editing && (
-                  <div
-                    className="absolute inset-x-0 bottom-0 px-3 pb-2.5 pt-10 pointer-events-none"
-                    style={{ background: 'linear-gradient(to top, rgba(5,7,9,0.85), rgba(5,7,9,0))' }}
-                  >
-                    <p className="text-[12px] sm:text-[13px] font-medium leading-snug line-clamp-2" style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>
-                      {photo.caption}
-                    </p>
-                  </div>
-                )}
-                {!editing && (
-                  <div className="absolute top-2 right-2 p-1.5 rounded-lg opacity-0 group-hover/tile:opacity-100 transition-opacity" style={{ background: 'rgba(5,7,9,0.55)', color: '#fff' }}>
-                    <Maximize2 className="w-3.5 h-3.5" />
-                  </div>
-                )}
-
-                {/* Edit-mode controls */}
-                {editing && (
-                  <div className="absolute inset-0 flex flex-col justify-between p-2" onClick={(e) => e.stopPropagation()}>
-                    <div className="flex items-start justify-between gap-1">
-                      <button
-                        onClick={() => patchPhoto(photo.id, { size: nextSize(photo.size) })}
-                        className="px-2 py-1 rounded-md text-[11px] font-medium"
-                        style={{ background: 'rgba(5,7,9,0.7)', color: '#fff', border: '1px solid rgba(255,255,255,0.15)' }}
-                        title="Change tile size"
-                      >
-                        {TILE_SIZE_LABEL[photo.size]}
-                      </button>
-                      <button
-                        onClick={() => setDeleteTarget(photo)}
-                        className="p-1.5 rounded-md"
-                        style={{ background: 'rgba(5,7,9,0.7)', color: 'var(--negative)' }}
-                        title="Remove"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+      {/* Masonry */}
+      <div ref={gridRef}>
+        {photos.length === 0 ? (
+          <button
+            onClick={() => {
+              setEditing(true);
+              fileInput.current?.click();
+            }}
+            className="w-full rounded-2xl flex flex-col items-center justify-center gap-2 py-16 transition-colors"
+            style={{ border: '1px dashed var(--border-strong)', color: 'var(--text-tertiary)', background: 'var(--surface-1)' }}
+          >
+            <ImagePlus className="w-6 h-6" />
+            <span className="text-sm">Your board is empty — add the first photo</span>
+          </button>
+        ) : (
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            onDragStart={onDragStart}
+            onDragOver={(e) => setOverId(e.over ? String(e.over.id) : null)}
+            onDragCancel={() => {
+              setActiveId(null);
+              setOverId(null);
+            }}
+            onDragEnd={onDragEnd}
+          >
+            <div className="flex items-start" style={{ gap: GAP }}>
+              {columns.map((col, ci) => (
+                <div key={ci} className="flex-1 min-w-0 flex flex-col" style={{ gap: GAP }}>
+                  {col.map((photo) => (
+                    <Tile
+                      key={photo.id}
+                      photo={photo}
+                      ratio={aspect(photo, dims)}
+                      editing={editing}
+                      isOver={overId === photo.id && activeId !== photo.id}
+                      captionEdit={captionEdit}
+                      setCaptionEdit={setCaptionEdit}
+                      onSaveCaption={saveCaption}
+                      onRemove={setDeleteTarget}
+                      onOpen={(p) => setLightbox(photos.findIndex((x) => x.id === p.id))}
+                      canOpen={() => Date.now() - dragEndedAt.current > 250}
+                      onMeasure={onMeasure}
+                    />
+                  ))}
+                  {editing && ci === shortestCol && addTile}
+                </div>
+              ))}
+            </div>
+            {typeof document !== 'undefined' &&
+              createPortal(
+                <DragOverlay dropAnimation={null} zIndex={95}>
+                  {activePhoto && (
+                    <div
+                      className="rounded-2xl overflow-hidden"
+                      style={{
+                        width: colWidth || 240,
+                        transform: 'rotate(1.5deg) scale(1.03)',
+                        boxShadow: '0 24px 60px rgba(0,0,0,0.55), 0 0 0 1px var(--accent)',
+                        cursor: 'grabbing',
+                      }}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={activePhoto.src} alt="" draggable={false} className="block w-full h-auto" style={{ aspectRatio: `${1 / aspect(activePhoto, dims)}` }} />
                     </div>
-                    {isCaptionEditing ? (
-                      <div className="flex items-center gap-1">
-                        <input
-                          autoFocus
-                          value={captionEdit.value}
-                          maxLength={VISION_CAPTION_MAX}
-                          onChange={(e) => setCaptionEdit({ id: photo.id, value: e.target.value })}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              patchPhoto(photo.id, { caption: captionEdit.value.trim() });
-                              setCaptionEdit(null);
-                            }
-                            if (e.key === 'Escape') setCaptionEdit(null);
-                          }}
-                          placeholder="Caption"
-                          className="flex-1 min-w-0 px-2 py-1.5 rounded-md text-xs focus:outline-none"
-                          style={{ background: 'rgba(5,7,9,0.85)', color: '#fff', border: '1px solid rgba(255,255,255,0.2)' }}
-                        />
-                        <button
-                          onClick={() => {
-                            patchPhoto(photo.id, { caption: captionEdit.value.trim() });
-                            setCaptionEdit(null);
-                          }}
-                          className="p-1.5 rounded-md"
-                          style={{ background: 'var(--accent)', color: '#fff' }}
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-1 px-1.5 py-1 rounded-lg" style={{ background: 'rgba(5,7,9,0.78)', border: '1px solid rgba(255,255,255,0.1)' }}>
-                        <button
-                          onClick={() => move(i, -1)}
-                          disabled={i === 0}
-                          className="p-1 rounded-md disabled:opacity-30"
-                          style={{ color: '#fff' }}
-                          title="Move earlier"
-                        >
-                          <ChevronLeft className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => move(i, 1)}
-                          disabled={i === photos.length - 1}
-                          className="p-1 rounded-md disabled:opacity-30"
-                          style={{ color: '#fff' }}
-                          title="Move later"
-                        >
-                          <ChevronRight className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => setCaptionEdit({ id: photo.id, value: photo.caption ?? '' })}
-                          className="flex-1 min-w-0 flex items-center gap-1.5 px-1.5 py-0.5 rounded-md text-left"
-                          style={{ color: photo.caption ? '#fff' : 'rgba(255,255,255,0.45)' }}
-                          title="Edit caption"
-                        >
-                          <span className="flex-1 min-w-0 truncate text-[11px]">{photo.caption ?? 'Add caption'}</span>
-                          <Pencil className="w-3 h-3 flex-shrink-0" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-
-          {editing && (
-            <button
-              onClick={() => fileInput.current?.click()}
-              className="col-span-1 row-span-1 rounded-2xl flex flex-col items-center justify-center gap-1.5 transition-colors"
-              style={{ border: '1px dashed var(--border-strong)', color: 'var(--text-tertiary)', background: 'var(--surface-1)' }}
-            >
-              <Plus className="w-5 h-5" />
-              <span className="text-[11px]">Add</span>
-            </button>
-          )}
-        </div>
-      )}
+                  )}
+                </DragOverlay>,
+                document.body,
+              )}
+          </DndContext>
+        )}
+      </div>
 
       {/* Lightbox */}
       {lightbox !== null &&

@@ -10,7 +10,7 @@ import {
   VISION_CAPTION_MAX,
   VISION_PHOTO_CAP,
   VISION_UPLOAD_MAX_CHARS,
-  isTileSize,
+  cleanDim,
   visionBoardKey,
   visionImageKey,
 } from '@/lib/goals/vision-board';
@@ -66,14 +66,16 @@ export async function GET() {
   }
 }
 
-// PUT — add a photo: { dataUrl } (upload) or { url } (https link), plus optional caption/size.
+// PUT — add a photo: { dataUrl } (upload) or { url } (https link), plus optional caption and w/h.
 export async function PUT(request: NextRequest) {
   const auth = await requireOwner();
   if (auth.error) return auth.error;
   try {
     const body = await request.json();
     const caption = cleanCaption(body.caption);
-    const size = isTileSize(body.size) ? body.size : 'md';
+    const w = cleanDim(body.w);
+    const h = cleanDim(body.h);
+    const dims = w && h ? { w, h } : {};
     const redis = await getRedisClient();
     const board = await readBoard(redis, auth.userId);
     if (board.photos.length >= VISION_PHOTO_CAP) {
@@ -90,9 +92,9 @@ export async function PUT(request: NextRequest) {
       if (!m) return NextResponse.json({ success: false, error: 'Unsupported image format' }, { status: 400 });
       // Store mime + base64 together so the image route needs a single read.
       await redis.set(visionImageKey(auth.userId, id), JSON.stringify({ mime: m[1], b64: m[2] }));
-      photo = { id, src: `/api/vision-board/image/${id}`, caption, size, addedAt: getNowInEST(), stored: true };
+      photo = { id, src: `/api/vision-board/image/${id}`, caption, ...dims, addedAt: getNowInEST(), stored: true };
     } else if (isSafeExternalUrl(body.url)) {
-      photo = { id, src: body.url, caption, size, addedAt: getNowInEST() };
+      photo = { id, src: body.url, caption, ...dims, addedAt: getNowInEST() };
     } else {
       return NextResponse.json({ success: false, error: 'Provide an image upload or an https link' }, { status: 400 });
     }
@@ -106,7 +108,7 @@ export async function PUT(request: NextRequest) {
   }
 }
 
-// POST — edit one photo's caption/size: { id, caption?, size? }. Caption "" clears it.
+// POST — edit one photo: { id, caption?, w?, h? }. Caption "" clears it; w/h record natural size.
 export async function POST(request: NextRequest) {
   const auth = await requireOwner();
   if (auth.error) return auth.error;
@@ -122,7 +124,12 @@ export async function POST(request: NextRequest) {
       if (c) photo.caption = c;
       else delete photo.caption;
     }
-    if (isTileSize(body.size)) photo.size = body.size;
+    const w = cleanDim(body.w);
+    const h = cleanDim(body.h);
+    if (w && h) {
+      photo.w = w;
+      photo.h = h;
+    }
     await writeBoard(redis, auth.userId, board);
     return NextResponse.json({ success: true, data: board });
   } catch (e) {
