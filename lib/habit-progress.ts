@@ -118,13 +118,19 @@ function dayDiff(from: string, to: string): number {
 // Trading habits are hidden on Sat/Sun (market closed). Habit ids aren't stable
 // slugs across users, so match the seeded ids AND names, plus anything the user
 // has explicitly marked as weekdays-frequency or trading-category.
-const TRADING_HABIT_IDS = ['market-brief', 'trade', 'trade-journal'];
+const TRADING_HABIT_IDS = ['market-brief', 'trade', 'trade-journal', 'follow-rules'];
+
+// "Follow Rules" / "Follow the trading rules" — sticking to the Trading Rules
+// is only possible on a day the market is open, so it rides with Trade.
+const FOLLOW_RULES_NAME = /^follow(?: (?:the|my|your|trading))* rules$/;
 
 export function isWeekdayOnlyHabit(habit: { id: string; name: string; frequency?: string; category?: string }): boolean {
   if (habit.frequency === 'weekdays' || habit.category === 'trading') return true;
   if (TRADING_HABIT_IDS.includes(habit.id)) return true;
   const name = habit.name.trim().toLowerCase();
-  return name === 'trade' || name === 'trade journal' || name.startsWith('read market brief');
+  if (name === 'trade' || name === 'trade journal' || name.startsWith('read market brief')) return true;
+  const words = name.replace(/[^a-z]+/g, ' ').trim();
+  return FOLLOW_RULES_NAME.test(words);
 }
 
 /** Scored day by day (vs. by goal-per-period). */

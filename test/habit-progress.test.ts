@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   type HabitDef, type HistoryDays, type DayHabit,
-  buildTimeline, rangeWindow, scoreHabit, summarize, heatmap, insights, dateSpan,
+  buildTimeline, rangeWindow, scoreHabit, summarize, heatmap, insights, dateSpan, isWeekdayOnlyHabit,
 } from '../lib/habit-progress';
 
 const daily: HabitDef = { id: 'read', name: 'Read', icon: '📚', frequency: 'daily' };
@@ -212,5 +212,21 @@ describe('1W insights for goal habits', () => {
     const cur = summarize(t, MON, '2026-09-09', '2026-09-10', { openPeriods: true });
     const ins = insights(cur, null, { minDue: 1, openPeriods: true });
     expect(ins.improve[0].text).toContain('1/3 for the week so far — 2 more');
+  });
+});
+
+describe('isWeekdayOnlyHabit', () => {
+  it('treats Trade, Trade Journal and Follow Rules as trading-day habits', () => {
+    expect(isWeekdayOnlyHabit({ id: 'habit_1', name: 'Trade' })).toBe(true);
+    expect(isWeekdayOnlyHabit({ id: 'habit_2', name: 'Trade Journal' })).toBe(true);
+    expect(isWeekdayOnlyHabit({ id: 'habit_3', name: 'Follow Rules' })).toBe(true);
+    expect(isWeekdayOnlyHabit({ id: 'habit_4', name: ' Follow the trading rules 📏 ' })).toBe(true);
+    expect(isWeekdayOnlyHabit({ id: 'follow-rules', name: 'Anything' })).toBe(true);
+  });
+
+  it('leaves everyday habits alone', () => {
+    expect(isWeekdayOnlyHabit({ id: 'habit_5', name: 'Read' })).toBe(false);
+    expect(isWeekdayOnlyHabit({ id: 'habit_6', name: 'Follow up on emails' })).toBe(false);
+    expect(isWeekdayOnlyHabit({ id: 'habit_7', name: 'House rules' })).toBe(false);
   });
 });
